@@ -24,6 +24,9 @@ export type IssueType =
   | "SOURCE_MISSING"
   /** 手机号原文不是合法 11 位手机号（digitsOnly 后仍不合规，已保留原文，见 normalizePhoneKeepRaw） */
   | "INVALID_PHONE"
+  /** 2026-11-29 M-3：字段值不在合法域内，疑似列错位（如 dormitory="在职"、laborContract=手机号）。
+   *  命中即阻断导入，防止一次重导入把人工修正（如南昌3店左移修复）原样覆盖回去。 */
+  | "FIELD_DOMAIN_VIOLATION"
   /** Stage 7.1.5：门店原文名解析不到可归属目标（INACTIVE 同名门店且无有效别名），
    *  按规则不自动重绑，storeId 置 null 并记录本问题（不静默） */
   | "STORE_UNRESOLVED"

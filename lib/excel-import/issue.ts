@@ -12,6 +12,8 @@ export const ISSUE_TYPE_LABEL: Record<IssueType, string> = {
   MISSING_ID: "身份证缺失",
   INVALID_ID: "身份证异常",
   INVALID_PHONE: "手机号非合法 11 位（已保留原文）",
+  /** 2026-11-29 M-3：字段值域违规，疑似列错位，已阻断导入 */
+  FIELD_DOMAIN_VIOLATION: "字段值域违规（疑似列错位）",
   FIELD_MISPLACED: "列错位已归位",
   INVALID_DATE: "日期无法解析",
   EMPTY_NAME: "姓名为空",

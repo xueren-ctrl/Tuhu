@@ -62,6 +62,58 @@ function emptyResult(error?: string): ParseResult {
   };
 }
 
+/**
+ * 2026-11-29 M-3：字段值域校验（防列错位回退）。
+ * 南昌3店修复（32 条记录第 10–20 列左移）只改了 Employee，源文件与 SheetRow
+ * 镜像里第 10 列仍是“在职”。任何人再跑一次导入，修复会被原样覆盖回去。
+ * 这里在解析期拦截错位行：命中即记 ERROR 并阻断整次导入，输出行号。
+ * 合法域（OpenCode M-3 建议）：
+ *   dormitory 不得为“在职/中工/师傅/学徒”（状态或工种值串进了宿舍列）；
+ *   laborContract / socialInsuranceAgreement / fireSafetyCommitment / dormitoryWaiver
+ *     不得为 11 位手机号，也不得为“在职”；
+ *   emergencyContact1 / emergencyContact2 不得为 11 位手机号（应为姓名）；
+ *   emergencyPhone1 / emergencyPhone2 不得为“家人/父亲/母亲”等关系词（应为电话）。
+ * 返回违规描述列表（空 = 通过）。
+ */
+const RELATION_WORDS = new Set([
+  "家人", "父亲", "母亲", "爸爸", "妈妈", "爸", "妈", "丈夫", "妻子", "老公", "老婆",
+  "儿子", "女儿", "哥哥", "姐姐", "弟弟", "妹妹", "亲属", "家属", "本人",
+]);
+const SHIFTED_DORMITORY = new Set(["在职", "中工", "师傅", "学徒", "离职"]);
+function checkFieldDomain(
+  values: Record<string, string | number | null>
+): string[] {
+  const problems: string[] = [];
+  const s = (v: string | number | null): string =>
+    v === null || v === undefined ? "" : String(v).trim();
+  const dormitory = s(values.dormitory);
+  if (SHIFTED_DORMITORY.has(dormitory)) {
+    problems.push(`是否住宿舍(dormitory)="${dormitory}"（状态/工种值串位）`);
+  }
+  for (const f of ["laborContract", "socialInsuranceAgreement", "fireSafetyCommitment", "dormitoryWaiver"] as const) {
+    const v = s(values[f]);
+    if (!v) continue;
+    if (looksMobile(v)) {
+      problems.push(`${f}="${v}"（手机号串进了是否题列）`);
+    } else if (v === "在职" || v === "离职") {
+      problems.push(`${f}="${v}"（状态值串进了是否题列）`);
+    }
+  }
+  for (const f of ["emergencyContact1", "emergencyContact2"] as const) {
+    const v = s(values[f]);
+    if (v && looksMobile(v)) {
+      problems.push(`${f}="${v}"（手机号串进了联系人姓名列）`);
+    }
+  }
+  for (const f of ["emergencyPhone1", "emergencyPhone2"] as const) {
+    const v = s(values[f]);
+    if (v && RELATION_WORDS.has(v)) {
+      problems.push(`${f}="${v}"（关系词串进了联系人电话列）`);
+    }
+  }
+  return problems;
+}
+
 /** 按列读取名册（「在职」/「离职」Sheet）里的「姓名|入职日期」 */
 function loadRosterKeys(ws: ExcelJS.Worksheet | undefined): Set<string> {
   const set = new Set<string>();
@@ -112,6 +164,8 @@ export function parseWorkbook(wb: ExcelJS.Workbook): ParseResult {
 
   // ---- 3. 逐行解析 ----
   const rows: EmployeeRecord[] = [];
+  /** 2026-11-29 M-3：值域违规的行（命中即阻断整次导入） */
+  const domainViolations: { row: number; name: string; problems: string[] }[] = [];
   const lastRow = ws.rowCount;
 
   for (let r = FIRST_DATA_ROW; r <= lastRow; r++) {
@@ -509,6 +563,23 @@ export function parseWorkbook(wb: ExcelJS.Workbook): ParseResult {
 
     const seqNoNum = seqRaw ? Number(seqRaw.replace(/[^\d]/g, "")) : NaN;
 
+    // ---------- 3.6 字段值域校验（2026-11-29 M-3：防列错位回退） ----------
+    // 命中即记 ERROR、跳过该行；循环结束后若有任何命中，整次解析失败，
+    // 导入中止，防止一次重导入把人工修正（如南昌3店左移修复）原样覆盖回去。
+    const domainProblems = checkFieldDomain(values);
+    if (domainProblems.length > 0) {
+      domainViolations.push({ row: r, name, problems: domainProblems });
+      collector.add({
+        row: r,
+        name,
+        field: "dormitory",
+        type: "FIELD_DOMAIN_VIOLATION",
+        severity: "ERROR",
+        message: `第 ${r} 行「${name}」字段值域违规，疑似列错位，已阻断导入：${domainProblems.join("；")}。请先修正源文件对应行再重新导入（切勿直接重导，否则会把已修正的数据覆盖回去）。`,
+      });
+      continue;
+    }
+
     rows.push({
       rowNo: r,
       seqNo: Number.isFinite(seqNoNum) ? seqNoNum : null,
@@ -523,6 +594,23 @@ export function parseWorkbook(wb: ExcelJS.Workbook): ParseResult {
       values,
       dataFlags: flags,
     });
+  }
+
+  // ---- 3.7 值域违规即阻断（2026-11-29 M-3） ----
+  if (domainViolations.length > 0) {
+    const detail = domainViolations
+      .map((v) => `第 ${v.row} 行「${v.name}」：${v.problems.join("；")}`)
+      .join("；");
+    return {
+      ...emptyResult(
+        `字段值域校验失败：${domainViolations.length} 行疑似列错位，已阻断导入。${detail}。请先修正源文件对应行再重新导入。`
+      ),
+      issues: collector.issues,
+      skipped,
+      rosterActive,
+      rosterResigned,
+      headerMap,
+    };
   }
 
   // ---- 4. 源数据缺失（SOURCE_MISSING）：与「系统应有但为空」区分开 ----
