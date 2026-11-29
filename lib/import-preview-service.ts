@@ -591,7 +591,8 @@ export async function commitPreview(opts: {
       action: "IMPORT_COMMIT",
       entity: "ImportPreview",
       entityId: row.id,
-      summary: `确认导入：修改 ${result.updated} 人、新增 ${result.created} 人、失败 ${result.failed} 人（状态 ${finalStatus}）`,
+      // 2026-11-29 S1f/M2：放行提交必须标出来，否则无法与普通提交区分。
+      summary: `确认导入：修改 ${result.updated} 人、新增 ${result.created} 人、失败 ${result.failed} 人（状态 ${finalStatus}）${opts.allowMisaligned && parsed.domainViolations.length > 0 ? `；人工放行：跳过 ${parsed.domainViolations.length} 行错位行` : ""}`,
     },
   });
 

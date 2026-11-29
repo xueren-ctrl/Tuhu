@@ -57,7 +57,10 @@ export async function POST(req: Request, ctx: Ctx) {
     const { id } = await ctx.params;
     const url = new URL(req.url);
     const retry = url.searchParams.get("retry") === "1";
-    const data = await commitPreview({ id, operator: await operatorFromRequest(req), retry });
+    // 2026-11-29 S1f/M1：提交放行入口——查询参数 ?allowMisaligned=1 时坏行跳过；
+    // 默认不传即阻断。前端需提供确认入口后传此参数。
+    const allowMisaligned = url.searchParams.get("allowMisaligned") === "1";
+    const data = await commitPreview({ id, operator: await operatorFromRequest(req), retry, allowMisaligned });
 
     // 有失败项：用 207 明确告诉调用方「不是全部成功」，避免前端误判为成功
     if (data.failed > 0) {

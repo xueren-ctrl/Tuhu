@@ -37,7 +37,7 @@ import {
   readCellValue,
 } from "./normalization";
 import { deriveStatus } from "./status";
-import { IssueCollector } from "./issue";
+import { IssueCollector, safeRawValue } from "./issue";
 import { maskPhone } from "../mask";
 
 export const DB_SHEET = "数据库";
@@ -64,6 +64,7 @@ function emptyResult(error?: string): ParseResult {
     totalRows: 0,
     validRows: 0,
     skippedRows: 0,
+    domainSkipped: 0,
     rows: [],
     issues: [],
     skipped: [],
@@ -195,13 +196,14 @@ export function parseWorkbook(
       const cell = ws.getCell(r, col);
       if (isSlaveMergedCell(cell)) return null;
       return readCellValue(cell.value, typeof cell.text === "string" ? cell.text : undefined, (raw, val) => {
+        // 2026-11-29 S1f/M4：数值本身可能就是 16–19 位卡号或 18 位身份证，不得 rawValueIsSafe
+        // 绕过脱敏；message 里也不得拼完整数值。行号 + 列号已能定位单元格。
         collector.add({
           row: r,
           field: `col${col}`,
           rawValue: raw,
-          rawValueIsSafe: true,
           type: "PRECISION_RISK",
-          message: `数值超出 JS 安全整数范围（${String(val)}），可能已丢失精度，已按显示文本读取`,
+          message: `数值超出 JS 安全整数范围（${safeRawValue(null, String(val)) ?? ""}），可能已丢失精度，已按显示文本读取`,
         });
       });
     };
@@ -366,24 +368,33 @@ export function parseWorkbook(
           });
         }
       } else {
+        // 2026-11-29 S1f/S1：message 里不得拼原始号码（IssueCollector 只脱敏 rawValue，
+        // 不处理 message）；rawValue 传脱敏后的值。
+        const maskedPhone = safeRawValue(null, phoneRaw) ?? "";
         collector.add({
           row: r,
           name,
           field: "phone",
+          rawValue: maskedPhone,
+          rawValueIsSafe: true,
           type: "INVALID_PHONE",
-          message: `联系电话原文「${phoneRaw}」不是合法 11 位手机号，已保留原文，请人工核对`,
+          message: `联系电话原文「${maskedPhone}」不是合法 11 位手机号，已保留原文，请人工核对`,
         });
       }
     } else if (phoneRaw && !cPhone) {
       // 电话列是纯文本、无任何数字（如「无法适应 已离职」）：
       // 值本身由 3.5 循环的 keep-raw 保留（phoneDecided 为 false，不覆盖），
       // 这里只记一条 issue（罗龙平行 198 实测：旧逻辑连 issue 都没有）。
+      // 2026-11-29 S1f/S1：同上，message 与 rawValue 均用脱敏后的值（纯文本原样保留）。
+      const maskedPhone = safeRawValue(null, phoneRaw) ?? "";
       collector.add({
         row: r,
         name,
         field: "phone",
+        rawValue: maskedPhone,
+        rawValueIsSafe: true,
         type: "INVALID_PHONE",
-        message: `联系电话原文「${phoneRaw}」不是合法 11 位手机号，已保留原文，请人工核对`,
+        message: `联系电话原文「${maskedPhone}」不是合法 11 位手机号，已保留原文，请人工核对`,
       });
     }
 
@@ -541,12 +552,16 @@ export function parseWorkbook(
             if (spec.field !== "phone" && raw) {
               const kept = values[spec.field];
               if (kept !== null && kept !== undefined && !looksMobile(String(kept))) {
+                // 2026-11-29 S1f/S1：紧急电话的 message 与 rawValue 均用脱敏后的值。
+                const maskedRaw = safeRawValue(null, raw) ?? "";
                 collector.add({
                   row: r,
                   name,
                   field: spec.field,
+                  rawValue: maskedRaw,
+                  rawValueIsSafe: true,
                   type: "INVALID_PHONE",
-                  message: `「${spec.label}」原文「${raw}」不是合法 11 位手机号，已保留原文，请人工核对`,
+                  message: `「${spec.label}」原文「${maskedRaw}」不是合法 11 位手机号，已保留原文，请人工核对`,
                 });
               }
             }
@@ -632,6 +647,8 @@ export function parseWorkbook(
           ),
           totalRows: dataRows,
           validRows: rows.length,
+          skippedRows: skipped.length,
+          domainSkipped: domainViolations.length,
           issues: collector.issues,
           skipped,
           rosterActive,
@@ -653,12 +670,16 @@ export function parseWorkbook(
       // 默认：命中即阻断。顶层错误只给总数（M3：33 行全列出来约 4380 字符过长），
       // 逐行明细在 domainViolations / issues 里，调用方负责打印“坏行提示”。
       // m1：阻断返回也要带真实行数（之前 emptyResult 的 totalRows/validRows 全是 0）。
+      // S1f/M3：skippedRows 与 domainSkipped 都显式设置，不得留 0（之前 skippedRows=0
+      // 但 skipped.length=82，自相矛盾）。
       return {
         ...emptyResult(
           `字段值域校验失败：${domainViolations.length} 行疑似列错位，已阻断导入。`
         ),
         totalRows: Math.max(0, lastRow - FIRST_DATA_ROW + 1),
         validRows: rows.length,
+        skippedRows: skipped.length,
+        domainSkipped: domainViolations.length,
         issues: collector.issues,
         skipped,
         rosterActive,
@@ -688,6 +709,7 @@ export function parseWorkbook(
     totalRows: Math.max(0, lastRow - FIRST_DATA_ROW + 1),
     validRows: rows.length,
     skippedRows: skipped.length,
+    domainSkipped: domainViolations.length,
     rows,
     issues: collector.issues,
     skipped,

@@ -42,16 +42,17 @@ export function safeRawValue(field: string | null, value: unknown): string | nul
   if (field && SENSITIVE_FIELDS.has(field)) return String(maskByField(field, s));
 
   // 兜底：裸值里出现身份证/手机号/银行卡形态也脱敏
-  // 顺序：18 位身份证 → 16–19 位银行卡 → 11 位手机号 → 10 位畸形手机号
-  // （2026-11-29 S1/M1：10 位畸形号如 7526386199 之前漏网；边界断言防止长串被切段误伤）
+  // 顺序：18 位身份证 → 16–19 位银行卡 → 10–15 位数字串（11 位手机号、10 位畸形号、
+  // 12–15 位长串）→ 带分隔符的手机号（138-1234-5678 / 138 1234 5678）
+  // （2026-11-29 S1f：12–15 位与带分隔符号码之前漏网；边界断言防止长串被切段误伤）
   const idHit = /\d{17}[\dXx]/.exec(s);
   if (idHit) s = s.replace(/\d{17}[\dXx]/g, (m) => String(maskIdCard(m)));
   const cardHit = /(?<!\d)\d{16,19}(?!\d)/.exec(s);
   if (cardHit) s = s.replace(/(?<!\d)\d{16,19}(?!\d)/g, (m) => String(maskBankAccount(m)));
-  const phoneHit = /(?<!\d)1\d{10}(?!\d)/.exec(s);
-  if (phoneHit) s = s.replace(/(?<!\d)1\d{10}(?!\d)/g, (m) => String(maskPhone(m)));
-  const phone10Hit = /(?<!\d)\d{10}(?!\d)/.exec(s);
-  if (phone10Hit) s = s.replace(/(?<!\d)\d{10}(?!\d)/g, (m) => String(maskPhone(m)));
+  const phoneHit = /(?<!\d)\d{10,15}(?!\d)/.exec(s);
+  if (phoneHit) s = s.replace(/(?<!\d)\d{10,15}(?!\d)/g, (m) => String(maskPhone(m)));
+  const phoneSepHit = /(?<!\d)\d{3}[- ]\d{3,4}[- ]\d{4}(?!\d)/.exec(s);
+  if (phoneSepHit) s = s.replace(/(?<!\d)\d{3}[- ]\d{3,4}[- ]\d{4}(?!\d)/g, (m) => String(maskPhone(m)));
   return s;
 }
 

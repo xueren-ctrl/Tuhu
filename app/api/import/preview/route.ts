@@ -57,6 +57,9 @@ export async function POST(req: Request) {
       buffer,
       fileName: blob.name,
       operator: await operatorFromRequest(req),
+      // 2026-11-29 S1f/M1：预览放行入口——表单字段 allowMisaligned=1 时坏行跳过；
+      // 默认不传即阻断。前端需提供确认入口后传此字段。
+      allowMisaligned: form.get("allowMisaligned") === "1" || form.get("allowMisaligned") === "true",
     });
     return NextResponse.json({ ok: true, data }, { status: 201 });
   } catch (e) {

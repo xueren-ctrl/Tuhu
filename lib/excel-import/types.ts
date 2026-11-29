@@ -90,6 +90,9 @@ export interface ParseResult {
   validRows: number;
   /** 跳过的行（整行为空 / 姓名为空 / 合并单元格从属格） */
   skippedRows: number;
+  /** 2026-11-29 S1f/M3：错位跳过行数（= domainViolations.length），与 skippedRows 分开记；
+   *  总跳过 = skippedRows + domainSkipped。所有返回路径都必须显式设置，不得留 0 或缺字段。 */
+  domainSkipped: number;
   rows: EmployeeRecord[];
   issues: ParseIssue[];
   skipped: { row: number; reason: string }[];
