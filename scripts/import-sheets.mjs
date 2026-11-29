@@ -3,24 +3,26 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import crypto from "node:crypto";
-import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
 
 const XLSX = process.env.EXCEL_SOURCE_PATH?.trim() ?? "C:/Users/Administrator/Desktop/人事z资料9.19.xlsx";
-const SHA = crypto.createHash("sha256").update(readFileSync(XLSX)).digest("hex");
+// L2 修：只读一次文件。SHA 与去公式输入用同一个 Buffer，避免两次独立读到的内容不一致。
+const XLSX_BUF = readFileSync(XLSX);
+const SHA = crypto.createHash("sha256").update(XLSX_BUF).digest("hex");
 
 /**
- * 去公式预处理（只改临时副本，原文件不动）。
+ * 去公式预处理（只改内存里的副本，原文件不动）。
  * 根因（2026-11-28 D2 实测）：模板招聘/薪资表的 G/L/M 等列是 _xlfn.XLOOKUP 数组公式
  * （<f t="array">，缓存值有 t="str"），ExcelJS 会把这些缓存字符串错读成 Invalid Date /
  * null，txt() 再丢成 ""，实测只剩 5/6/6 格（机制 C“缺 t=str”是错的，t="str" 明明有）。
  * 镜像只需要“值”不需要公式：去掉 <f>…</f>、只留缓存值 <v>，ExcelJS 就能读出正确值
  * （本地验证：去公式后 G/L/M/N = 574/548/542/577，与 openpyxl 一致）。
+ * M1 修（2026-11-29）：不再写 /tmp 临时文件（原写法失败会把整份含身份证/银行卡/
+ * 薪资的人事表留在 /tmp）。直接在内存里生成 Buffer，ExcelJS 用 wb.xlsx.load(buffer) 读。
  */
-async function stripFormulasToTemp(srcPath) {
-  const zip = await JSZip.loadAsync(readFileSync(srcPath));
+async function stripFormulasToBuffer(srcBuf) {
+  const zip = await JSZip.loadAsync(srcBuf);
   let stripped = 0;
   for (const name of Object.keys(zip.files)) {
     if (!/^xl\/worksheets\/[^/]+\.xml$/.test(name)) continue;
@@ -35,9 +37,8 @@ async function stripFormulasToTemp(srcPath) {
       .replace(/<f\b[^>]*>.*?<\/f>/gs, () => { stripped++; return ""; });
     if (cleaned !== xml) zip.file(name, cleaned);
   }
-  const tmp = join(tmpdir(), `tuhu-import-${process.pid}-${Date.now()}.xlsx`);
-  writeFileSync(tmp, await zip.generateAsync({ type: "nodebuffer" }));
-  return { tmp, stripped };
+  const buf = await zip.generateAsync({ type: "nodebuffer" });
+  return { buf, stripped };
 }
 
 /** 取单元格显示值：公式取缓存结果；日期取 YYYY-MM-DD；其它转字符串 */
@@ -73,11 +74,10 @@ const SPEC = {
   数据库: { headerRow: 2, dataStart: 3 },
 };
 
-const { tmp: XLSX_READ, stripped } = await stripFormulasToTemp(XLSX);
+const { buf: XLSX_STRIPPED_BUF, stripped } = await stripFormulasToBuffer(XLSX_BUF);
 console.log(`去公式预处理：去掉 ${stripped} 个公式格（只留缓存值），原文件不动`);
 const wb = new ExcelJS.Workbook();
-await wb.xlsx.readFile(XLSX_READ);
-try { unlinkSync(XLSX_READ); } catch { /* 临时文件删不掉不影响导入 */ }
+await wb.xlsx.load(XLSX_STRIPPED_BUF);
 
 const prisma = new PrismaClient();
 console.log("Excel SHA256:", SHA.slice(0, 24) + "...");
