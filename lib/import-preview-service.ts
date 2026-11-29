@@ -241,8 +241,10 @@ export async function createPreview(opts: {
   buffer: Buffer;
   fileName: string;
   operator?: string;
+  /** 2026-11-29 S1/m2：人工放行（坏行跳过）。默认 false：命中即阻断。前端需提供确认入口后传入。 */
+  allowMisaligned?: boolean;
 }): Promise<PreviewDetail> {
-  const parsed = await parseBuffer(opts.buffer);
+  const parsed = await parseBuffer(opts.buffer, { allowMisaligned: opts.allowMisaligned });
   if (!parsed.ok) throw new Error(parsed.error ?? "解析失败");
 
   const diff = await computeDiff(parsed, { includeRaw: false });
@@ -341,6 +343,8 @@ export async function commitPreview(opts: {
   operator?: string;
   /** 只处理上一次失败的项目 */
   retry?: boolean;
+  /** 2026-11-29 S1/m2：人工放行（坏行跳过）。默认 false：命中即阻断。前端需提供确认入口后传入。 */
+  allowMisaligned?: boolean;
 }): Promise<CommitResult> {
   const row = await prisma.importPreview.findUnique({
     where: { id: opts.id },
@@ -399,7 +403,7 @@ export async function commitPreview(opts: {
       );
     }
   }
-  const parsed = await parseBuffer(buf);
+  const parsed = await parseBuffer(buf, { allowMisaligned: opts.allowMisaligned });
   if (!parsed.ok) throw new Error(parsed.error ?? "重新解析失败");
   const diff = await computeDiff(parsed, { includeRaw: true });
 

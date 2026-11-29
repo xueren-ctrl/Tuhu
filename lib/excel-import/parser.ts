@@ -46,6 +46,16 @@ export const FIRST_DATA_ROW = 3;
 export const ROSTER_ACTIVE_SHEET = "在职";
 export const ROSTER_RESIGNED_SHEET = "离职";
 
+/**
+ * 2026-11-29 S1/m4：坏行提示统一格式（五要素：行号、姓名、字段、错值、原因）。
+ * CLI 阻断提示、放行汇总、预览共用同一份格式，不得各写一套。
+ */
+export function formatDomainViolationReport(
+  dvs: { row: number; name: string; problems: string[] }[]
+): string[] {
+  return dvs.map((v) => `第 ${v.row} 行「${v.name}」：${v.problems.join("；")}`);
+}
+
 function emptyResult(error?: string): ParseResult {
   return {
     ok: false,
@@ -610,6 +620,26 @@ export function parseWorkbook(
   // ---- 3.7 值域违规处理（2026-11-29 M-3 + S1 人工放行） ----
   if (domainViolations.length > 0) {
     if (opts?.allowMisaligned) {
+      // M2：放行上限——错位行占比超过 5% 时拒绝放行（文件整体有问题，不是零星错位），
+      // 必须先修正源文件；放行只适用于少量坏行。此检查放在 parser 层，CLI 与预览
+      // 两条路径都受保护，不得只在 CLI 里拦。
+      const dataRows = Math.max(1, lastRow - FIRST_DATA_ROW + 1);
+      const violationRatio = domainViolations.length / dataRows;
+      if (violationRatio > 0.05) {
+        return {
+          ...emptyResult(
+            `字段值域校验失败：${domainViolations.length} 行疑似列错位（占比 ${(violationRatio * 100).toFixed(1)}%，超过 5% 上限），拒绝放行。请先修正源文件。`
+          ),
+          totalRows: dataRows,
+          validRows: rows.length,
+          issues: collector.issues,
+          skipped,
+          rosterActive,
+          rosterResigned,
+          headerMap,
+          domainViolations,
+        };
+      }
       // 人工确认放行：违规行已在 3.6 被跳过（不在 rows 里），解析继续；
       // 违规明细留在 issues 与 domainViolations 里，调用方必须向用户明示。
       collector.add({
@@ -622,10 +652,13 @@ export function parseWorkbook(
     } else {
       // 默认：命中即阻断。顶层错误只给总数（M3：33 行全列出来约 4380 字符过长），
       // 逐行明细在 domainViolations / issues 里，调用方负责打印“坏行提示”。
+      // m1：阻断返回也要带真实行数（之前 emptyResult 的 totalRows/validRows 全是 0）。
       return {
         ...emptyResult(
           `字段值域校验失败：${domainViolations.length} 行疑似列错位，已阻断导入。`
         ),
+        totalRows: Math.max(0, lastRow - FIRST_DATA_ROW + 1),
+        validRows: rows.length,
         issues: collector.issues,
         skipped,
         rosterActive,

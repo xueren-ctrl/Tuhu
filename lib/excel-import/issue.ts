@@ -6,7 +6,7 @@
  */
 import type { IssueType, ParseIssue } from "./types";
 import { SENSITIVE_FIELDS } from "./field-mapping";
-import { maskByField, maskIdCard, maskPhone } from "../mask";
+import { maskBankAccount, maskByField, maskIdCard, maskPhone } from "../mask";
 
 export const ISSUE_TYPE_LABEL: Record<IssueType, string> = {
   MISSING_ID: "身份证缺失",
@@ -41,11 +41,17 @@ export function safeRawValue(field: string | null, value: unknown): string | nul
 
   if (field && SENSITIVE_FIELDS.has(field)) return String(maskByField(field, s));
 
-  // 兜底：裸值里出现身份证/手机号形态也脱敏
+  // 兜底：裸值里出现身份证/手机号/银行卡形态也脱敏
+  // 顺序：18 位身份证 → 16–19 位银行卡 → 11 位手机号 → 10 位畸形手机号
+  // （2026-11-29 S1/M1：10 位畸形号如 7526386199 之前漏网；边界断言防止长串被切段误伤）
   const idHit = /\d{17}[\dXx]/.exec(s);
   if (idHit) s = s.replace(/\d{17}[\dXx]/g, (m) => String(maskIdCard(m)));
+  const cardHit = /(?<!\d)\d{16,19}(?!\d)/.exec(s);
+  if (cardHit) s = s.replace(/(?<!\d)\d{16,19}(?!\d)/g, (m) => String(maskBankAccount(m)));
   const phoneHit = /(?<!\d)1\d{10}(?!\d)/.exec(s);
   if (phoneHit) s = s.replace(/(?<!\d)1\d{10}(?!\d)/g, (m) => String(maskPhone(m)));
+  const phone10Hit = /(?<!\d)\d{10}(?!\d)/.exec(s);
+  if (phone10Hit) s = s.replace(/(?<!\d)\d{10}(?!\d)/g, (m) => String(maskPhone(m)));
   return s;
 }
 

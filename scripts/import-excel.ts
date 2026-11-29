@@ -25,7 +25,7 @@ import type { Prisma } from "@prisma/client";
 
 // ---- 共享解析底座（第五阶段）：解析/归一化/状态判定只有这一份实现 ----
 import type { EmployeeRecord, EmployeeStatus, ParseIssue } from "../lib/excel-import/types";
-import { parseOpsSheets, parseWorkbook } from "../lib/excel-import/parser";
+import { formatDomainViolationReport, parseOpsSheets, parseWorkbook } from "../lib/excel-import/parser";
 import type { OpsContactRow } from "../lib/excel-import/parser";
 import { dateFromIso, normalizeForCompare, normalizeIdCard } from "../lib/excel-import/normalization";
 import { FIELD_SPECS, SPEC_BY_FIELD, STORED_SPECS } from "../lib/excel-import/field-mapping";
@@ -328,13 +328,13 @@ async function main() {
   const parseResult = parseWorkbook(wb, { allowMisaligned: ALLOW_MISALIGNED });
   if (!parseResult.ok) {
     console.error(`✗ ${parseResult.error ?? "解析失败"}`);
-    // 坏行提示（2026-11-29 S1）：逐行列出哪里错位、哪有不正确，手机号已脱敏。
+    // 坏行提示（2026-11-29 S1/m4）：统一格式，逐行列出哪里错位、哪有不正确，手机号已脱敏。
     const dvs = parseResult.domainViolations ?? [];
     if (dvs.length > 0) {
       console.error("");
       console.error(`  坏行明细（共 ${dvs.length} 行，请先修正源文件对应行再重新导入）：`);
-      for (const v of dvs) {
-        console.error(`    第 ${v.row} 行「${v.name}」：${v.problems.join("；")}`);
+      for (const line of formatDomainViolationReport(dvs)) {
+        console.error(`    ${line}`);
       }
       console.error("");
       console.error(
@@ -343,14 +343,17 @@ async function main() {
     }
     process.exit(1);
   }
-  if ((parseResult.domainViolations ?? []).length > 0) {
+  // 2026-11-29 S1/M2：放行上限（5%）由 parser 层执行（CLI 与预览两条路径都受保护），
+  // 这里不再重复判断；parser 拒绝时上面已 exit(1)。
+  const domainViolationCount = (parseResult.domainViolations ?? []).length;
+  if (domainViolationCount > 0) {
     const dvs = parseResult.domainViolations;
     console.log("");
     console.log(
       `⚠ 人工放行（--allow-misaligned）：${dvs.length} 行错位行已被跳过（未导入），其余 ${parseResult.validRows} 行正常导入。被跳过的行：`
     );
-    for (const v of dvs) {
-      console.log(`    第 ${v.row} 行「${v.name}」：${v.problems.join("；")}`);
+    for (const line of formatDomainViolationReport(dvs)) {
+      console.log(`    ${line}`);
     }
     console.log("  请修正源文件对应行后重新导入（不加 --allow-misaligned）。");
     console.log("");
@@ -374,7 +377,10 @@ async function main() {
   // 解析期异常（列错位 / 身份证异常 / 日期无法解析 / 源数据未提供 等）全部并入报告
   issues.push(...parseResult.issues);
 
-  console.log(`✓ 解析完成：有效行 ${parsed.length}，跳过 ${rowsSkipped.length} 行`);
+  // m3：跳过计数分开报——错位行与“整行为空/姓名为空”是两类跳过，不得混成一个数。
+  console.log(
+    `✓ 解析完成：有效行 ${parsed.length}，跳过 ${rowsSkipped.length + domainViolationCount} 行（错位行 ${domainViolationCount} 行，其他原因 ${rowsSkipped.length} 行）`
+  );
   console.log("");
   console.log("");
 
@@ -1176,20 +1182,35 @@ async function main() {
       sourceFile: EXCEL_PATH,
       sourceSha256: shaBefore,
       sourceSheet: DB_SHEET,
-      totalRows: parsed.length + rowsSkipped.length,
+      // m3：批次账目要对得上——totalRows = 有效行 + 其他跳过 + 错位跳过
+      totalRows: parsed.length + rowsSkipped.length + domainViolationCount,
       inserted,
       updated,
       unchanged,
-      skipped: rowsSkipped.length,
+      skipped: rowsSkipped.length + domainViolationCount,
       duplicated,
       failed,
       issueCount: issues.length,
       status: batchStatus,
-      message: `新增 ${inserted}，更新 ${updated}，未变化 ${unchanged}，重复 ${duplicated}，跳过 ${rowsSkipped.length}，失败 ${failed}；运营部回填 ${opsStat.filled} 人（未匹配 ${opsStat.skipped} 行）`,
+      message: `新增 ${inserted}，更新 ${updated}，未变化 ${unchanged}，重复 ${duplicated}，跳过 ${rowsSkipped.length + domainViolationCount}（错位行 ${domainViolationCount}，其他原因 ${rowsSkipped.length}），失败 ${failed}；运营部回填 ${opsStat.filled} 人（未匹配 ${opsStat.skipped} 行）`,
       startedAt,
       finishedAt: new Date(),
     },
   });
+
+  // 2026-11-29 S1/M2：人工放行要留审计痕迹——谁放的行、放了多少、占比多少，
+  // 只记行号与计数，不记任何手机号/身份证等敏感值。
+  if (ALLOW_MISALIGNED && domainViolationCount > 0) {
+    await prisma.auditLog.create({
+      data: {
+        actor: "import-excel.ts",
+        action: "IMPORT",
+        entity: "ImportBatch",
+        entityId: batchId,
+        summary: `人工放行 --allow-misaligned：跳过 ${domainViolationCount} 行错位行（占比 ${((domainViolationCount / Math.max(1, parseResult.totalRows)) * 100).toFixed(1)}%），行号：${parseResult.domainViolations.map((v) => v.row).join("、")}`,
+      },
+    });
+  }
 
   // 分批写入异常明细（避免单次事务过大）
   const CHUNK = 500;
@@ -1219,6 +1240,7 @@ async function main() {
     sheetNames: wb.worksheets.map((w) => w.name),
     parsedCount: parsed.length,
     rowsSkipped,
+    domainViolations: parseResult.domainViolations ?? [],
     inserted,
     updated,
     unchanged,
@@ -1268,6 +1290,8 @@ interface ReportInput {
   sheetNames: string[];
   parsedCount: number;
   rowsSkipped: { row: number; reason: string }[];
+  /** 2026-11-29 S1/m3：错位跳过行（与 rowsSkipped 分开记，账目才对得上） */
+  domainViolations: { row: number; name: string; problems: string[] }[];
   inserted: number;
   updated: number;
   unchanged: number;
@@ -1372,12 +1396,12 @@ function buildReport(o: ReportInput): string {
     "",
     "| 指标 | 数量 | 说明 |",
     "| --- | --- | --- |",
-    `| Excel 数据区总行数 | ${o.parsedCount + o.rowsSkipped.length} | 「数据库」Sheet 第 3 行 ~ 第 1996 行 |`,
+    `| Excel 数据区总行数 | ${o.parsedCount + o.rowsSkipped.length + o.domainViolations.length} | 「数据库」Sheet 第 3 行 ~ 第 1996 行 |`,
     `| 原始 Excel 数据行数（有姓名，参与导入） | **${o.parsedCount}** | 有效业务数据行 |`,
     `| 成功导入数量（新增） | **${o.inserted}** | 写入为全新员工记录 |`,
     `| 成功导入数量（更新） | **${o.updated}** | 匹配到已有员工并更新字段（重复执行导入时的主要路径） |`,
     `| 未变化数量 | **${o.unchanged}** | 匹配到已有员工且所有字段完全一致，未写入（幂等重跑不产生无意义写库） |`,
-    `| 跳过数量 | **${o.rowsSkipped.length}** | 整行为空或姓名为空 |`,
+    `| 跳过数量 | **${o.rowsSkipped.length + o.domainViolations.length}** | 整行为空或姓名为空 ${o.rowsSkipped.length} 行；错位跳过 ${o.domainViolations.length} 行 |`,
     `| 重复数量 | **${o.duplicated}** | 同一次运行中同一人同一段任职出现多行，已合并 |`,
     `| 异常数量 | **${o.issues.length}** | 明细见第 6 节，全部落库在 \`ImportIssue\` 表 |`,
     `| 写入失败数量 | **${o.failed}** | 数据库写入报错 |`,
@@ -1536,8 +1560,17 @@ function buildReport(o: ReportInput): string {
 
   // 跳过行
   push("", "### 跳过行明细（原始数据仍完整保留在 Excel 中）", "");
+  // 2026-11-29 S1/m3：错位跳过行单独列出（统一格式，手机号已脱敏）。
+  const dvs = o.domainViolations ?? [];
+  if (dvs.length > 0) {
+    push(`- 错位跳过：**${dvs.length}** 行（值域校验命中，未导入；人工放行时跳过）`, "");
+    for (const line of formatDomainViolationReport(dvs)) {
+      push(`  - ${line}`);
+    }
+    push("");
+  }
   if (o.rowsSkipped.length === 0) {
-    push("无跳过行。");
+    push("无其他跳过行。");
   } else {
     const empty = o.rowsSkipped.filter((r) => r.reason === "整行为空");
     const noName = o.rowsSkipped.filter((r) => r.reason === "姓名为空");
