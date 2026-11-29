@@ -99,6 +99,9 @@ export interface ParseResult {
   rosterResigned: Set<string>;
   /** 表头（列号 → 文字），供校验与审计 */
   headerMap: Map<number, string>;
+  /** 2026-11-29 S1：值域违规行（错位行）结构化明细，供“坏行提示”与人工放行决策；
+   *  命中且未放行时 parse 返回 ok:false；放行时这些行已被跳过（不在 rows 里）。 */
+  domainViolations: { row: number; name: string; problems: string[] }[];
 }
 
 /** 字段类别：决定如何归一化、如何比较、如何写库 */

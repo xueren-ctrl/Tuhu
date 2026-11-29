@@ -38,6 +38,7 @@ import {
 } from "./normalization";
 import { deriveStatus } from "./status";
 import { IssueCollector } from "./issue";
+import { maskPhone } from "../mask";
 
 export const DB_SHEET = "数据库";
 export const HEADER_ROW = 2; // 第 1 行是上一版残留，第 2 行才是表头
@@ -59,6 +60,7 @@ function emptyResult(error?: string): ParseResult {
     rosterActive: new Set(),
     rosterResigned: new Set(),
     headerMap: new Map(),
+    domainViolations: [],
   };
 }
 
@@ -86,6 +88,8 @@ function checkFieldDomain(
   const problems: string[] = [];
   const s = (v: string | number | null): string =>
     v === null || v === undefined ? "" : String(v).trim();
+  /** 2026-11-29 S1/M2：问题描述里不得出现手机号明文，一律脱敏（138****8888） */
+  const shown = (v: string): string => (looksMobile(v) ? maskPhone(v) : v);
   const dormitory = s(values.dormitory);
   if (SHIFTED_DORMITORY.has(dormitory)) {
     problems.push(`是否住宿舍(dormitory)="${dormitory}"（状态/工种值串位）`);
@@ -94,7 +98,7 @@ function checkFieldDomain(
     const v = s(values[f]);
     if (!v) continue;
     if (looksMobile(v)) {
-      problems.push(`${f}="${v}"（手机号串进了是否题列）`);
+      problems.push(`${f}="${shown(v)}"（手机号串进了是否题列）`);
     } else if (v === "在职" || v === "离职") {
       problems.push(`${f}="${v}"（状态值串进了是否题列）`);
     }
@@ -102,7 +106,7 @@ function checkFieldDomain(
   for (const f of ["emergencyContact1", "emergencyContact2"] as const) {
     const v = s(values[f]);
     if (v && looksMobile(v)) {
-      problems.push(`${f}="${v}"（手机号串进了联系人姓名列）`);
+      problems.push(`${f}="${shown(v)}"（手机号串进了联系人姓名列）`);
     }
   }
   for (const f of ["emergencyPhone1", "emergencyPhone2"] as const) {
@@ -129,7 +133,14 @@ function loadRosterKeys(ws: ExcelJS.Worksheet | undefined): Set<string> {
 }
 
 /** 解析已加载的工作簿 */
-export function parseWorkbook(wb: ExcelJS.Workbook): ParseResult {
+export function parseWorkbook(
+  wb: ExcelJS.Workbook,
+  opts?: {
+    /** 2026-11-29 S1 人工放行：为 true 时值域违规行被跳过（不进 rows）但解析
+     *  仍返回 ok:true，调用方须向用户明示被跳过的行。默认 false：命中即阻断。 */
+    allowMisaligned?: boolean;
+  }
+): ParseResult {
   const ws = wb.getWorksheet(DB_SHEET);
   if (!ws) {
     return emptyResult(
@@ -596,21 +607,33 @@ export function parseWorkbook(wb: ExcelJS.Workbook): ParseResult {
     });
   }
 
-  // ---- 3.7 值域违规即阻断（2026-11-29 M-3） ----
+  // ---- 3.7 值域违规处理（2026-11-29 M-3 + S1 人工放行） ----
   if (domainViolations.length > 0) {
-    const detail = domainViolations
-      .map((v) => `第 ${v.row} 行「${v.name}」：${v.problems.join("；")}`)
-      .join("；");
-    return {
-      ...emptyResult(
-        `字段值域校验失败：${domainViolations.length} 行疑似列错位，已阻断导入。${detail}。请先修正源文件对应行再重新导入。`
-      ),
-      issues: collector.issues,
-      skipped,
-      rosterActive,
-      rosterResigned,
-      headerMap,
-    };
+    if (opts?.allowMisaligned) {
+      // 人工确认放行：违规行已在 3.6 被跳过（不在 rows 里），解析继续；
+      // 违规明细留在 issues 与 domainViolations 里，调用方必须向用户明示。
+      collector.add({
+        row: null,
+        field: "dormitory",
+        type: "FIELD_DOMAIN_VIOLATION",
+        severity: "WARN",
+        message: `人工放行：${domainViolations.length} 行错位行已被跳过（未导入），其余行正常解析。被跳过的行号：${domainViolations.map((v) => v.row).join("、")}。`,
+      });
+    } else {
+      // 默认：命中即阻断。顶层错误只给总数（M3：33 行全列出来约 4380 字符过长），
+      // 逐行明细在 domainViolations / issues 里，调用方负责打印“坏行提示”。
+      return {
+        ...emptyResult(
+          `字段值域校验失败：${domainViolations.length} 行疑似列错位，已阻断导入。`
+        ),
+        issues: collector.issues,
+        skipped,
+        rosterActive,
+        rosterResigned,
+        headerMap,
+        domainViolations,
+      };
+    }
   }
 
   // ---- 4. 源数据缺失（SOURCE_MISSING）：与「系统应有但为空」区分开 ----
@@ -638,6 +661,7 @@ export function parseWorkbook(wb: ExcelJS.Workbook): ParseResult {
     rosterActive,
     rosterResigned,
     headerMap,
+    domainViolations,
   };
 }
 
@@ -709,10 +733,13 @@ export async function parseFile(filePath: string): Promise<ParseResult> {
 }
 
 /** 从内存 Buffer 解析（导入预览用） */
-export async function parseBuffer(buffer: Buffer): Promise<ParseResult> {
+export async function parseBuffer(
+  buffer: Buffer,
+  opts?: { allowMisaligned?: boolean }
+): Promise<ParseResult> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer as unknown as ArrayBuffer);
-  return parseWorkbook(wb);
+  return parseWorkbook(wb, opts);
 }
 
 /** 记录 → 可直接写入 Prisma 的日期对象（UTC 零点） */

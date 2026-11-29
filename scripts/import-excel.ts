@@ -322,10 +322,38 @@ async function main() {
 
   // 表头校验、名册读取、逐行解析、异常收集全部在共享底座内完成，
   // 与「导入预览」是同一份代码 —— 不存在两套口径。
-  const parseResult = parseWorkbook(wb);
+  // 2026-11-29 S1 人工放行：--allow-misaligned = 人工确认后放行，
+  // 错位行被跳过（不导入），其余行正常导入；缺省则命中即阻断。
+  const ALLOW_MISALIGNED = process.argv.includes("--allow-misaligned");
+  const parseResult = parseWorkbook(wb, { allowMisaligned: ALLOW_MISALIGNED });
   if (!parseResult.ok) {
     console.error(`✗ ${parseResult.error ?? "解析失败"}`);
+    // 坏行提示（2026-11-29 S1）：逐行列出哪里错位、哪有不正确，手机号已脱敏。
+    const dvs = parseResult.domainViolations ?? [];
+    if (dvs.length > 0) {
+      console.error("");
+      console.error(`  坏行明细（共 ${dvs.length} 行，请先修正源文件对应行再重新导入）：`);
+      for (const v of dvs) {
+        console.error(`    第 ${v.row} 行「${v.name}」：${v.problems.join("；")}`);
+      }
+      console.error("");
+      console.error(
+        "  如确认放行（坏行将被跳过、不导入），请加 --allow-misaligned 重新执行。"
+      );
+    }
     process.exit(1);
+  }
+  if ((parseResult.domainViolations ?? []).length > 0) {
+    const dvs = parseResult.domainViolations;
+    console.log("");
+    console.log(
+      `⚠ 人工放行（--allow-misaligned）：${dvs.length} 行错位行已被跳过（未导入），其余 ${parseResult.validRows} 行正常导入。被跳过的行：`
+    );
+    for (const v of dvs) {
+      console.log(`    第 ${v.row} 行「${v.name}」：${v.problems.join("；")}`);
+    }
+    console.log("  请修正源文件对应行后重新导入（不加 --allow-misaligned）。");
+    console.log("");
   }
   // 列数从 FIELD_SPECS 推导（数据库表 45 列，无「薪资待遇」列；2026-11-28 改，旧版写死 46 列）
   const dbColCount = new Set(FIELD_SPECS.filter((s) => s.col > 0).map((s) => s.col)).size;
