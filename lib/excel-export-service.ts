@@ -441,6 +441,18 @@ function readOriginalOrder(
  *    宁可留空（并经 opts.onIdMismatch 回调记入导出 stats note），
  *    也不张冠李戴（实测：许颖行 1689/1693、颜泉行 1902/2008 的首月保障
  *    串位就是这么来的）。reuseExhausted 复用时同样受此约束。
+ *
+ * ⚠️ 2026-11-30 修（用户定）：一条记录的身份是「人名 + 入职日期」
+ *    （招聘表是「人名 + 面试日期」），身份证只是人的身份、不是记录的身份——
+ *    同身份证 = 同一个人入职→离职→又入职（多段任职），身份证分不出是哪一段。
+ *    匹配顺序改为：⓪ 源行号（仅数据库表）→ ① 姓名+入职日期（恰好 1 条取；
+ *    多条用身份证区分，仍多条用电话区分，仍多条不取；身份证冲突的绝不取）→
+ *    ② 身份证唯一（未使用同身份证记录恰好 1 条才取；多条说明是重复入职，
+ *    分不出是哪一段，不取）→ ③ 电话唯一且身份证不冲突 →
+ *    ④ 姓名单独：不取，留空（姓名单独不是一条记录的身份，165 个重名下
+ *    猜第一条经常错人，宁可留空等人工补；旧 ③「第一条未使用同名记录」已删）。
+ *    实测：江新旺在职行（模板写技术店长，来自离职那段）旧版因身份证优先
+ *    配到在职的机修主管记录，修后按入职日期配到离职那段的技术店长。
  */
 function alignToOriginalOrder(
   originalEntries: Array<{ row?: number; name: string; hireDate?: string; idCard?: string; phone?: string }>,
@@ -491,33 +503,62 @@ function alignToOriginalOrder(
     if (!pick && matchSourceRow && ent.row !== undefined) {
       pick = unused.find((r) => r.sourceRowNo === ent.row);
     }
-    // ① 身份证号相同的优先
-    if (!pick && entId) {
-      pick = unused.find((r) => recId(r) === entId);
-    }
-    // ② 入职日期相同且唯一、且身份证不冲突（撞上多个候选时不抢，留给电话区分）
+    // ① 姓名 + 入职日期（用户定：人工表里一条记录的身份就是「人名+入职日期」；
+    //    同身份证 = 同一个人入职→离职→又入职，身份证分不出是哪一段，必须用入职日期分段）。
+    //    恰好 1 条 → 取；多条 → 用身份证区分，仍多条 → 用电话区分，仍多条 → 不取。
+    //    身份证冲突的记录绝不取（两边身份证都非空且不同）。
     if (!pick && ent.hireDate) {
-      const hireHits = unused.filter(
+      const nameHireHits = unused.filter(
         (r) => toHireIso(r.hireDate) === ent.hireDate && !idConflict(entId, r)
       );
-      if (hireHits.length === 1) pick = hireHits[0];
+      if (nameHireHits.length === 1) {
+        pick = nameHireHits[0];
+      } else if (nameHireHits.length > 1) {
+        if (entId) {
+          const idHits = nameHireHits.filter((r) => recId(r) === entId);
+          if (idHits.length === 1) pick = idHits[0];
+        }
+        if (!pick && ent.phone) {
+          const phoneHits = nameHireHits.filter((r) => recPhone(r) === ent.phone);
+          if (phoneHits.length === 1) pick = phoneHits[0];
+        }
+      }
     }
-    // ②.5 电话相同且唯一、且身份证不冲突（三键全同、只剩电话能区分时）
+    // ② 身份证唯一：未使用的同身份证记录恰好 1 条 → 取。
+    //    多条说明是重复入职（同身份证多段任职），身份证分不出是哪一段，不取。
+    //    （模板入职日期错/缺时，身份证唯一仍能定位到人。）
+    if (!pick && entId) {
+      const idHits = unused.filter((r) => recId(r) === entId);
+      if (idHits.length === 1) pick = idHits[0];
+    }
+    // ③ 电话相同且唯一、且身份证不冲突
     if (!pick && ent.phone) {
       const phoneHits = unused.filter(
         (r) => recPhone(r) === ent.phone && !idConflict(entId, r)
       );
       if (phoneHits.length === 1) pick = phoneHits[0];
     }
-    // ③ 第一条未使用且身份证不冲突的同名记录
-    if (!pick) pick = unused.find((r) => !idConflict(entId, r));
+    // ④ 姓名单独：不取，留空。
+    //    用户定：一条记录的身份是「人名+入职日期」，姓名单独不是身份；
+    //    165 个重名下猜第一条经常错人，宁可留空等人工补。
+    //    （旧 ③「第一条未使用且身份证不冲突的同名记录」已删除。）
     if (pick) {
       aligned.push(pick);
       used.add(pick);
     } else if (bucket.length > 0 && reuseExhausted) {
-      // 同名多行但库里只有 1 条档案 → 复用第一条，保持行数与人工表一致；
+      // 同名多行但库里只有 1 条档案 → 复用同一条档案数据，避免出现"空行"
+      // （opts.reuseExhausted）
+      // 2026-11-30 修：优先复用与本行入职日期相同的记录（同一段任职），
+      // 其次按旧规则取桶里第一条无身份证冲突的记录；
       // 但身份证冲突时绝不复用（宁可留空）。
-      const reuse = bucket.find((r) => !idConflict(entId, r)) ?? bucket[0];
+      const reuse =
+        (ent.hireDate
+          ? bucket.find(
+              (r) => toHireIso(r.hireDate) === ent.hireDate && !idConflict(entId, r)
+            )
+          : undefined) ??
+        bucket.find((r) => !idConflict(entId, r)) ??
+        bucket[0];
       if (!idConflict(entId, reuse)) {
         aligned.push(reuse);
       } else {
@@ -1256,7 +1297,7 @@ async function writeStatSheets(wb: ExcelJS.Workbook, month: string): Promise<Exp
   return out;
 }
 
-export { LAYOUT, cellToText, normTitle };
+export { LAYOUT, cellToText, normTitle, alignToOriginalOrder };
 
 
 
