@@ -493,6 +493,10 @@ function alignToOriginalOrder(
     return entId !== "" && rid !== "" && entId !== rid;
   };
   const used = new Set<Record<string, unknown>>();
+  /** 某条模板行取到的档案，按「姓名|入职日期|身份证」记，供重复补录行复用同一段 */
+  const pickedByKey = new Map<string, Record<string, unknown>>();
+  const entryKey = (e: { name: string; hireDate?: string; idCard?: string }): string =>
+    `${e.name}|${e.hireDate ?? ""}|${e.idCard ?? ""}`;
   const aligned: (Record<string, unknown> | null)[] = [];
   for (const ent of originalEntries) {
     const entId = ent.idCard ?? "";
@@ -545,25 +549,20 @@ function alignToOriginalOrder(
     if (pick) {
       aligned.push(pick);
       used.add(pick);
+      pickedByKey.set(entryKey(ent), pick);
     } else if (bucket.length > 0 && reuseExhausted) {
       // 同名多行但库里只有 1 条档案 → 复用同一条档案数据，避免出现"空行"
       // （opts.reuseExhausted）
-      // 2026-11-30 修：优先复用与本行入职日期相同的记录（同一段任职），
-      // 其次按旧规则取桶里第一条无身份证冲突的记录；
-      // 但身份证冲突时绝不复用（宁可留空）。
-      const reuse =
-        (ent.hireDate
-          ? bucket.find(
-              (r) => toHireIso(r.hireDate) === ent.hireDate && !idConflict(entId, r)
-            )
-          : undefined) ??
-        bucket.find((r) => !idConflict(entId, r)) ??
-        bucket[0];
-      if (!idConflict(entId, reuse)) {
+      // 2026-11-30 修（复核 minor）：只复用前面某行取过的、与本行同身份
+      // （姓名|入职日期|身份证）的记录——即同一段任职的重复补录行。
+      // 从未被取过的记录不复用（那等同于按姓名猜第一条，旧 ③，已删），
+      // 没有则留空。身份证冲突时绝不复用（宁可留空）。
+      const reuse = pickedByKey.get(entryKey(ent));
+      if (reuse && !idConflict(entId, reuse)) {
         aligned.push(reuse);
       } else {
         aligned.push(null);
-        onIdMismatch?.(ent);
+        if (reuse) onIdMismatch?.(ent);
       }
     } else {
       aligned.push(null);
