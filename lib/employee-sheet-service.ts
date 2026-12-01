@@ -189,6 +189,13 @@ function cellValue(emp: EmployeeLite, source: string, now: Date): string {
       if (done === null) return "";
       return done ? "入职满2个月" : "未达2个月";
     }
+    // 2026-12-01（页面按人工表对齐 8.1-b/c/d）：与导出同一口径
+    case COMPUTED.SALARY_NOTE:
+      // 薪资表第 7 列「备注」：薪资说明可能记在 salaryTerms，也可能记在 remark
+      return s(emp.salaryTerms) || s(emp.remark);
+    case COMPUTED.RESIGN_DATE_OR_RAW:
+      // 离职日期（带原文回退）：「9/30已离职」这类文本只写解析日期会丢
+      return formatDate(emp.resignDate as Date | null) || s(emp.resignDateRaw);
     case COMPUTED.SEQ:
       return "";
     default:

@@ -33,6 +33,7 @@ const SENSITIVE_KIND: Record<string, SensitiveKind> = {
   currentAddress: "address",
   householdAddress: "address",
   salaryTerms: "money",
+  __salaryNote__: "money", // 薪资说明（salaryTerms || remark），与 salaryTerms 同口径打码
   firstMonthGuarantee: "money",
   // 注意：socialInsurancePurchased（社保购买 / 是否买社保）是「是 / 否」字段，
   // 打码只会把它变成「··」看不出内容，不属于需要遮蔽的个人信息，故不打码。
@@ -70,6 +71,9 @@ export const COMPUTED = {
   WORK_7DAYS: "__work7days__",
   WORK_2MONTHS: "__work2months__",
   STATUS: "__status__",
+  // 2026-12-01（页面按人工表对齐 8.1-b/c/d）：与导出同一口径
+  SALARY_NOTE: "__salaryNote__", // 薪资说明：salaryTerms || remark
+  RESIGN_DATE_OR_RAW: "__resignDateOrRaw__", // 离职日期：解析出的日期，否则写原文
 } as const;
 
 export const COMPUTED_LABELS: Record<string, string> = {
@@ -84,6 +88,8 @@ export const COMPUTED_LABELS: Record<string, string> = {
   [COMPUTED.WORK_7DAYS]: "是否满7天",
   [COMPUTED.WORK_2MONTHS]: "是否入职满2个月",
   [COMPUTED.STATUS]: "状态",
+  [COMPUTED.SALARY_NOTE]: "备注",
+  [COMPUTED.RESIGN_DATE_OR_RAW]: "离职日期",
 };
 
 export interface SheetColumnSpec {
@@ -130,6 +136,16 @@ const STORE_STAFF_COLUMNS: SheetColumnSpec[] = [
   col("招聘人", "recruiterName"),
 ];
 
+/**
+ * 在职表列（24 列）：与南昌3店共用同一份底表，但人工「在职」表只有 24 列、
+ * 没有「薪资待遇」列（导出侧 STAFF_COLUMNS.在职 同为 24 列，2026-11-24 已修）。
+ * 南昌3店表确有「薪资待遇」列 W，保留 25 列。
+ * 2026-12-01 按人工表对齐（8.1-e）：页面「在职」去掉薪资待遇列，南昌3店不动。
+ */
+const ACTIVE_STAFF_COLUMNS: SheetColumnSpec[] = STORE_STAFF_COLUMNS.filter(
+  (c) => c.source !== "salaryTerms"
+);
+
 const RESIGNED_COLUMNS: SheetColumnSpec[] = [
   col("序号", COMPUTED.SEQ),
   col("门店名称", COMPUTED.STORE),
@@ -155,7 +171,8 @@ const RESIGNED_COLUMNS: SheetColumnSpec[] = [
   col("银行卡账号", "bankAccountNo"),
   col("居住地址", "currentAddress"),
   col("离职原因", "resignReason"),
-  col("备注（离职日期）", "resignDate"),
+  // 2026-12-01 按人工表对齐（8.1-c）：只显示解析出的日期会丢「9/30已离职」这类原文，改与导出同口径
+  col("备注（离职日期）", COMPUTED.RESIGN_DATE_OR_RAW),
   col("招聘人", "recruiterName"),
 ];
 
@@ -206,15 +223,18 @@ const OPS_RESIGNED_COLUMNS: SheetColumnSpec[] = [
   col("职位", COMPUTED.POSITION),
   col("是否住宿舍", "dormitory"),
   col("是否买社保", "socialInsurancePurchased"),
-  col("劳动合同", "laborContract"),
-  col("备注（薪资）", "remark"),
+  // 2026-12-01 按人工表对齐（8.1-a）：原表这两列表头虽是「劳动合同」「备注（薪资）」，
+  // 实际填的是紧急联系人和电话；导出侧早已按实际含义取值，这里跟导出保持一致
+  col("劳动合同", "emergencyContact1"),
+  col("备注（薪资）", "emergencyPhone1"),
   col("开户行", "bankBranch"),
   col("银行卡账号", "bankAccountNo"),
   col("身份证号", "idCardNo"),
   col("联系电话", "phone"),
   col("工作电话", "workPhone"),
   col("户籍地址", "householdAddress"),
-  col("离职日期", "resignDate"),
+  // 2026-12-01 按人工表对齐（8.1-d）：与导出同口径，解析不出就写原文
+  col("离职日期", COMPUTED.RESIGN_DATE_OR_RAW),
   col("离职原因", "resignReason"),
 ];
 
@@ -234,8 +254,10 @@ const SALARY_COLUMNS: SheetColumnSpec[] = [
    * 所以这里**列名保持 Excel 原样叫「备注」，数据源指向 `salaryTerms`**，
    * 同一份数据在「在职」表里显示为「薪资待遇」、在「薪资」表里显示为「备注」。
    * 编辑员工表单里只填**一个**「薪资待遇」框，不会重复。
+   * 2026-12-01 按人工表对齐（8.1-b）：导出取 salaryTerms || remark，
+   * 薪资说明记在 remark 里的人页面原来是空的，改与导出同口径。
    */
-  col("备注", "salaryTerms"),
+  col("备注", COMPUTED.SALARY_NOTE),
   col("招聘人", "recruiterName"),
   col("带教人", "mentorName"),
   col("入职表", "docOnboardingForm"),
@@ -274,7 +296,8 @@ const DATABASE_COLUMNS: SheetColumnSpec[] = [
   col("现居住地址", "currentAddress"),
   col("招聘人", "recruiterName"),
   col("离职原因", "resignReason"),
-  col("备注（离职日期）", "resignDate"),
+  // 2026-12-01 按人工表对齐（8.1-c）：与导出同口径，解析不出就写原文
+  col("备注（离职日期）", COMPUTED.RESIGN_DATE_OR_RAW),
   col("年龄", COMPUTED.AGE),
   col("面试时间", "interviewDate"),
   col("面试地点", "interviewLocation"),
@@ -302,7 +325,7 @@ const DATABASE_COLUMNS: SheetColumnSpec[] = [
 const STATUS_COLUMN: SheetColumnSpec = col("状态", COMPUTED.STATUS);
 
 export const SHEET_COLUMNS: Record<SheetKey, SheetColumnSpec[]> = {
-  在职: [...STORE_STAFF_COLUMNS, STATUS_COLUMN],
+  在职: [...ACTIVE_STAFF_COLUMNS, STATUS_COLUMN],
   离职: [...RESIGNED_COLUMNS, STATUS_COLUMN],
   南昌3店: [...STORE_STAFF_COLUMNS, STATUS_COLUMN],
   运营部: [...OPS_COLUMNS, STATUS_COLUMN],

@@ -11,7 +11,8 @@
  *   建议放进 pre-push 检查：列清单与 FIELD_SPECS 不一致就拒绝推送。
  *
  * 断言：
- *   ① 三张表的列数（减掉末尾系统「状态」列）：数据库 45、招聘 14、薪资 15；
+ *   ① 各表列数（减掉末尾系统「状态」列）：数据库 45、招聘 14、薪资 15、
+ *      在职 24、南昌3店 25、运营部 16、运营部离职 18、离职 26；
  *   ② 数据库 45 列逐列与 FIELD_SPECS 的 col 对齐（含计算列的显式映射表）；
  *   ③ FIELD_SPECS 本身覆盖且仅覆盖 1..45 列（无缺口、无多余列）。
  */
@@ -30,14 +31,24 @@ const COMPUTED_BY_COL = {
   2: COMPUTED.STORE,
   4: COMPUTED.TENURE_ANY,
   8: COMPUTED.POSITION,
+  26: COMPUTED.RESIGN_DATE_OR_RAW, // 2026-12-01：与导出同口径（解析不出写原文），不再直取 resignDate
   27: COMPUTED.AGE,
   35: COMPUTED.RESIGNED_TENURE,
   43: COMPUTED.WORK_7DAYS,
   44: COMPUTED.WORK_2MONTHS,
 };
 
-console.log("=== ① 三张表列数（减掉末尾系统「状态」列）===");
-const EXPECTED_COUNTS = { 数据库: 45, 招聘面试登记表: 14, 薪资表: 15 };
+console.log("=== ① 各表列数（减掉末尾系统「状态」列）===");
+const EXPECTED_COUNTS = {
+  数据库: 45,
+  招聘面试登记表: 14,
+  薪资表: 15,
+  在职: 24, // 2026-12-01：人工在职表 24 列，无薪资待遇列（8.1-e）
+  南昌3店: 25, // 南昌3店表确有薪资待遇列 W，25 列
+  运营部: 16,
+  运营部离职: 18,
+  离职: 26,
+};
 for (const [sheet, n] of Object.entries(EXPECTED_COUNTS)) {
   const cols = SHEET_COLUMNS[sheet];
   if (!cols) { check(`${sheet} 存在`, false); continue; }
