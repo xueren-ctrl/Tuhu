@@ -12,6 +12,9 @@
  *   1b. pairTime 姓名 + 电话命中多人时，再用「面试时间」唯一筛一次（仍唯一才用）
  *   2. phone     电话非空且在员工表唯一
  *   3. nameHire  姓名 + 入职日期 在员工表唯一
+ *        招聘行也用这一条：招聘表第 11 列就是「入职日期」（2026-12-01 核查：
+ *        黄成 R55、张诸明 R304、许颖 R142、张俊 R379 四行靠它唯一命中，
+ *        此前 hire 写死 "" 导致这四行被误判有歧义）
  *   4. name      姓名在员工表唯一
  *
  * 用法：
@@ -34,7 +37,7 @@ const APPLY = process.argv.includes("--apply");
 
 // 只处理「以 Excel 原始名单为准」的两张表
 const TARGETS = [
-  { sheet: "招聘面试登记表", pick: (c) => ({ name: c[1], phone: c[2], hire: "", time: c[5] }) },
+  { sheet: "招聘面试登记表", pick: (c) => ({ name: c[1], phone: c[2], hire: c[10], time: c[5] }) },
   { sheet: "薪资表", pick: (c) => ({ name: c[3], phone: "", hire: c[2], time: "" }) },
 ];
 
