@@ -1207,6 +1207,9 @@ async function main() {
         action: "IMPORT",
         entity: "ImportBatch",
         entityId: batchId,
+        // 2026-12-01 S1f2 跟进：放行审计布尔标志（本分支已由
+        // ALLOW_MISALIGNED && domainViolationCount > 0 守卫，故恒为 true）。
+        overrideUsed: true,
         summary: `人工放行 --allow-misaligned：跳过 ${domainViolationCount} 行错位行（占比 ${((domainViolationCount / Math.max(1, parseResult.totalRows)) * 100).toFixed(1)}%），行号：${parseResult.domainViolations.map((v) => v.row).join("、")}`,
       },
     });

@@ -591,6 +591,9 @@ export async function commitPreview(opts: {
       action: "IMPORT_COMMIT",
       entity: "ImportPreview",
       entityId: row.id,
+      // 2026-12-01 S1f2 跟进：放行审计布尔标志，与下方 summary 里
+      // “人工放行”后缀取同一条件——只有真放行了错位行才为 true。
+      overrideUsed: opts.allowMisaligned === true && parsed.domainViolations.length > 0,
       // 2026-11-29 S1f/M2：放行提交必须标出来，否则无法与普通提交区分。
       summary: `确认导入：修改 ${result.updated} 人、新增 ${result.created} 人、失败 ${result.failed} 人（状态 ${finalStatus}）${opts.allowMisaligned && parsed.domainViolations.length > 0 ? `；人工放行：跳过 ${parsed.domainViolations.length} 行错位行` : ""}`,
     },

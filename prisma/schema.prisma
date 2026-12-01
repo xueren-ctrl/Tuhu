@@ -619,6 +619,10 @@ model AuditLog {
   entityId   String?
   summary    String? // 变更摘要（严禁写入完整身份证号 / 银行卡号）
   detail     String? // 变更明细 JSON（敏感字段已脱敏）
+  // 2026-12-01 S1f2 跟进：人工放行标志。导入时人工确认跳过错位行
+  //（--allow-misaligned / 预览放行）才为 true；其余审计行一律 false。
+  // 放行记录以前只能从 summary 文本里找，现在可直接按字段筛。
+  overrideUsed Boolean @default(false)
   createdAt  DateTime @default(now())
 
   @@index([entity, entityId])
