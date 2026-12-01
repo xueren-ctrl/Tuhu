@@ -816,7 +816,13 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
       } else {
       const aligned = alignToOriginalOrder(
         readOriginalOrder(ws, layout.nameCol, layout.headerRow),
-        entries
+        entries,
+        {
+          // 社保表模板 = 导入源文件：模板行号 = 社保条目 sourceRowNo，1:1 精确直配。
+          // 社保行没有入职日期/身份证可匹配（姓名单独按用户定不取），不传此项时
+          // 67 行全留空、67 条全追加到模板行之后（2026-12-01 导出实测，1306 导出亦然）。
+          matchSourceRow: true,
+        }
       );
       const clearTo = Math.max(lastDataRow(ws, layout.dataStart, layout.lastCol), layout.dataStart + aligned.length - 1);
       // 第 1 列「序号」是原表的分组序号（合并单元格），不能重写也不能清空

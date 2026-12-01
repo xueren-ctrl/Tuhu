@@ -32,6 +32,7 @@
     "test:stage8": "node scripts/stage8-test.mjs",
     "test:tenure": "tsx scripts/tenure-test.mjs",
     "test:masking": "tsx scripts/masking-test.mjs",
+    "test:align": "tsx scripts/align-test.mjs",
     "check:auth": "node scripts/check-auth-coverage.mjs",
     "check:hooks": "node scripts/check-react-hooks.mjs",
     "test:cleanup": "tsx scripts/cleanup-test-data.ts",
