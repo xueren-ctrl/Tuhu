@@ -3,7 +3,7 @@ import Link from "next/link";
 import { loadEmployeeSheet, type SheetRowData } from "@/lib/employee-sheet-service";
 import { parseSheetQuery, prepareSheetRows } from "@/lib/sheet-page-helpers";
 import { EMPLOYEE_STATUS_LABEL, EMPLOYEE_STATUS_OPTIONS } from "@/lib/constants";
-import { SHEET_COLUMNS, SHEET_LABEL, sheetBase, statusesForSheet } from "@/lib/sheet-fields";
+import { SHEET_COLUMNS, SHEET_LABEL, sheetBase, statusesForSheet, storesForSheet } from "@/lib/sheet-fields";
 import SheetDataTable from "@/components/sheets/SheetDataTable";
 import { Alert } from "@/components/ui";
 
@@ -12,9 +12,11 @@ export const dynamic = "force-dynamic";
 /**
  * /sheets/[sheet] —— 员工表（由员工数据实时生成，可增删改）
  *
- * 这张表里显示谁，完全由**员工状态**决定（lib/sheet-fields.ts 的 STATUS_SHEETS）：
+ * 这张表里显示谁，由**员工状态 + 门店**决定（lib/sheet-fields.ts）：
  *   已入职 → 在职 / 招聘面试登记表 / 薪资表；离职 → 离职 / 招聘面试登记表 / 薪资表；
- *   南昌3店、运营部、运营部离职 各自成表 + 招聘面试登记表 + 薪资表；
+ *   南昌3店 = 三家店的在职人员、运营部 = 运营部店的在职人员、
+ *   运营部离职 = 运营部店的已离职人员（2026-12-01 改按门店筛：
+ *   原来按 NC3/OPS/OPS_RESIGNED 状态筛，但数据库里从来没有这三种状态，页面一直是空的）；
  *   已面试 → 只进招聘面试登记表；候选中 → 哪都不出现；「数据库」= 全部员工。
  *
  * 因此：新增员工会立刻出现在对应表里；改状态会让他「搬家」；删除（停用）会立刻消失。
@@ -38,6 +40,7 @@ export default async function EmployeeSheetPage({
 
   const label = SHEET_LABEL[sheet] ?? sheet;
   const statuses = statusesForSheet(sheet);
+  const stores = storesForSheet(sheet);
   const base = sheetBase(sheet);
 
   const q = parseSheetQuery(sp, loaded.columns.length);
@@ -78,7 +81,8 @@ export default async function EmployeeSheetPage({
             ) : (
               <span className="ml-2 text-slate-400">
                 （包含状态：
-                {statuses.map((s) => EMPLOYEE_STATUS_LABEL[s] ?? s).join(" / ")}）
+                {statuses.map((s) => EMPLOYEE_STATUS_LABEL[s] ?? s).join(" / ")}
+                {stores ? ` · 门店：${stores.join(" / ")}` : ""}）
               </span>
             )}
           </p>

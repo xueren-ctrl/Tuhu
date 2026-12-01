@@ -1,6 +1,7 @@
 import PersonnelListView from "@/components/employees/PersonnelListView";
 import { Card, StatCard, Alert } from "@/components/ui";
 import { prisma } from "@/lib/prisma";
+import { NC3_STORES } from "@/lib/sheet-fields";
 
 export const dynamic = "force-dynamic";
 
@@ -14,9 +15,8 @@ export const dynamic = "force-dynamic";
  * ⚠️ 注意：新表「南昌3店」Sheet 从第 20 列起**整列右移了一格**
  * （「入职体检」列实际存的是开户银行名、「开户银行支行」列实际存的是银行卡号）。
  * 软件读的是数据库（数据库的值是对的），不受这个错位影响。
+ * 门店名单见 lib/sheet-fields.ts 的 NC3_STORES（唯一来源，表页也用它）。
  */
-const NC3_STORES = ["南昌抚河中路店", "南昌崇仁人民大道店", "抚州乐安新二中店"];
-
 export default async function Nc3Page({
   searchParams,
 }: {

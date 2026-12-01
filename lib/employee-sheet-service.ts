@@ -3,7 +3,8 @@
  *
  * 各表（在职 / 离职 / 南昌3店 / 运营部 / 招聘面试登记表 / 运营部离职 / 薪资表 / 数据库）
  * 一律由 Employee 表实时生成：
- *   ① 按状态筛选（`STATUS_SHEETS` —— 状态决定出现在哪些表；「数据库」= 全部）；
+ *   ① 按状态筛选（`STATUS_SHEETS` —— 状态决定出现在哪些表；「数据库」= 全部），
+ *      南昌3店/运营部/运营部离职三张表再按门店筛（`storesForSheet`，2026-12-01 改）；
  *   ② 按该表的列清单（`SHEET_COLUMNS`）逐格取值，计算列实时算、不落库；
  *   ③ 关键：列名可能因表而异（「工资卡的开户银行支行」/「开户行」都取 bankBranch），
  *      所以值是「按 source 字段」取的，不是按列名。
@@ -21,6 +22,7 @@ import {
   SHEET_COLUMNS,
   sheetBase,
   statusesForSheet,
+  storesForSheet,
   type SheetColumnSpec,
 } from "./sheet-fields";
 
@@ -222,6 +224,7 @@ export async function loadEmployeeSheet(
   if (!specs) return null;
 
   const statuses = statusesForSheet(sheet);
+  const stores = storesForSheet(sheet);
   const now = new Date();
   const base = sheetBase(sheet);
   const deletedFilter = opts?.includeDeleted ? {} : { deletedAt: null };
@@ -288,7 +291,12 @@ export async function loadEmployeeSheet(
     origin.excel = mirrorRows.length;
     origin.employee = added.length;
   } else {
-    const employees = await loadEmployees(statuses ? { status: { in: statuses } } : {});
+    // 员工驱动：按状态 + 门店取人，逐格取值
+    // （2026-12-01：南昌3店/运营部/运营部离职按门店筛，见 storesForSheet）
+    const employees = await loadEmployees({
+      ...(statuses ? { status: { in: statuses } } : {}),
+      ...(stores ? { store: { name: { in: stores } } } : {}),
+    });
     rows = employees.map(cellRow);
     origin.employee = rows.length;
   }

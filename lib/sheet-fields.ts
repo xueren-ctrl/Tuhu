@@ -353,9 +353,31 @@ export const STATUS_SHEETS: Record<string, string[]> = {
 /** 某张表应该包含哪些状态的人（「数据库」= 全部） */
 export function statusesForSheet(sheet: string): string[] | null {
   if (sheet === "数据库") return null; // null = 不限状态
+  // 2026-12-01 改：南昌3店/运营部/运营部离职三张表按门店筛人（见 storesForSheet），
+  // 状态只区分在职/离职 —— NC3/OPS/OPS_RESIGNED 这三种状态数据库里从来没有，
+  // 导入也不产生，按它们筛页面一直是空的（0 行）。
+  if (sheet === "南昌3店" || sheet === "运营部") return ["ACTIVE"];
+  if (sheet === "运营部离职") return ["RESIGNED"];
   return Object.entries(STATUS_SHEETS)
     .filter(([, sheets]) => sheets.includes(sheet))
     .map(([status]) => status);
+}
+
+/** 南昌3店的三家门店（唯一来源；员工「南昌3店」视图也用这份名单） */
+export const NC3_STORES = ["南昌抚河中路店", "南昌崇仁人民大道店", "抚州乐安新二中店"];
+/** 运营部店名 */
+export const OPS_STORE = "运营部";
+
+/**
+ * 某张表应该包含哪些门店的人（2026-12-01 新增，用户定「按门店改」）。
+ * 只有南昌3店/运营部/运营部离职三张表按门店筛，其余表不限门店。
+ * 规则：南昌3店 = 三家店的在职人员；运营部 = 运营部店的在职人员；
+ * 运营部离职 = 运营部店的已离职人员（离职的也同时在「离职」表）。
+ */
+export function storesForSheet(sheet: string): string[] | null {
+  if (sheet === "南昌3店") return NC3_STORES;
+  if (sheet === "运营部" || sheet === "运营部离职") return [OPS_STORE];
+  return null;
 }
 
 /**

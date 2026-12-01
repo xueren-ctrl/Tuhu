@@ -15,8 +15,9 @@
  *      在职 24、南昌3店 25、运营部 16、运营部离职 18、离职 26；
  *   ② 数据库 45 列逐列与 FIELD_SPECS 的 col 对齐（含计算列的显式映射表）；
  *   ③ FIELD_SPECS 本身覆盖且仅覆盖 1..45 列（无缺口、无多余列）。
+ *   ④ 三张表按门店筛人（2026-12-01）：南昌3店/运营部/运营部离职的门店与状态。
  */
-const { SHEET_COLUMNS, COMPUTED } = await import("../lib/sheet-fields.ts");
+const { SHEET_COLUMNS, COMPUTED, storesForSheet, statusesForSheet } = await import("../lib/sheet-fields.ts");
 const { FIELD_SPECS } = await import("../lib/excel-import/field-mapping.ts");
 
 let fail = 0;
@@ -90,6 +91,21 @@ check(
   covered.length === 45 && covered.every((c, i) => c === expectedCols[i]),
   `实际 ${covered.length} 列${covered.length ? `（${covered[0]}..${covered[covered.length - 1]}）` : ""}`
 );
+
+console.log("\n=== ④ 三张表按门店筛人（2026-12-01）===");
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+check("南昌3店门店 = 三家店", eq(storesForSheet("南昌3店"), ["南昌抚河中路店", "南昌崇仁人民大道店", "抚州乐安新二中店"]));
+check("运营部门店 = 运营部", eq(storesForSheet("运营部"), ["运营部"]));
+check("运营部离职门店 = 运营部", eq(storesForSheet("运营部离职"), ["运营部"]));
+check("南昌3店状态 = 在职", eq(statusesForSheet("南昌3店"), ["ACTIVE"]));
+check("运营部状态 = 在职", eq(statusesForSheet("运营部"), ["ACTIVE"]));
+check("运营部离职状态 = 离职", eq(statusesForSheet("运营部离职"), ["RESIGNED"]));
+check("在职不限门店", storesForSheet("在职") === null);
+check("离职不限门店", storesForSheet("离职") === null);
+check("数据库不限门店", storesForSheet("数据库") === null);
+check("在职状态仍是在职", eq(statusesForSheet("在职"), ["ACTIVE"]));
+check("离职状态仍是离职", eq(statusesForSheet("离职"), ["RESIGNED"]));
+check("数据库状态仍是不限", statusesForSheet("数据库") === null);
 
 console.log(fail === 0 ? "\n✅ 列清单全部对齐" : `\n❌ ${fail} 项未通过`);
 process.exit(fail === 0 ? 0 : 1);
