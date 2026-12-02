@@ -44,7 +44,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, dirname } from "node:path";
+import { join, resolve, dirname, isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SHEET = "社保总名单";
@@ -91,7 +91,11 @@ function resolveDbPath() {
   if (fromArg) return resolve(fromArg);
   const envUrl = process.env.DATABASE_URL;
   if (envUrl) {
-    const p = resolve(join(repoRoot, "prisma"), envUrl.replace(/^file:/, ""));
+    // 2026-12-02（第五次复查 medium）：绝对路径必须原样用——path.join 不会在绝对
+    // 段上复位，file:/abs/path/hr.db 会被拼成 <仓库>/prisma/abs/path/hr.db，
+    // 找不着就悄悄丢了环境变量、改用候选库，正是本轮要杜绝的“测了别的库”。
+    const raw = envUrl.replace(/^file:/, "");
+    const p = isAbsolute(raw) ? raw : resolve(join(repoRoot, "prisma"), raw);
     if (existsSync(p)) return p;
     console.warn(`警告：DATABASE_URL 指向的库不存在（${p}），继续按默认找法找`);
   }
