@@ -767,6 +767,9 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
     }
 
     const missing = aligned.filter((r) => r === null).length;
+    // 2026-12-02：② 分支也写追加数——此前只有空行数，三个分支的报告不对称
+    //（社保 S4、数据库 M-3 都有追加数），追加的行在报告里看不见。
+    const appended = aligned.length - entries.length;
     stats.push({
       sheet,
       rows: aligned.length,
@@ -774,6 +777,7 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
       note:
         `按原表顺序写 ${aligned.length} 行 × ${cols.filter(Boolean).length} 列实值（0 公式）` +
         (missing ? `；其中 ${missing} 行未匹配到记录，保持空白` : "") +
+        (appended ? `；另有 ${appended} 条追加到表后` : "") +
         (idMismatch
           ? `；其中 ${idMismatch} 行因身份证号与库中同名记录不一致而留空（宁可空着也不张冠李戴）`
           : ""),

@@ -14,8 +14,10 @@
  *   E5 导出的人数 = 模板人数
  *   E6 导出报告写了“追加 1 条”（锁 S4 的追加计数）
  *   E7–E9 数据库分支同理（锁 M-3 的空行计数）：把数据库表第 100 行的姓名改成一个
- *   库里没有的名字“测试甲”，导出后那行应为空、那个人追加到表后、报告写“1 行未匹配
- *   到记录；另有 1 条追加到表后”
+ *   库里没有的名字“测试甲”、身份证改成一个假号，该行应为空、报告里空行数比干净
+ *   导出多 1 行（干净导出本来就有 18 行配不上，不是 0），且导出人数 = 模板人数
+ *   − 空行数 + 追加数（报告计数与实际输出互相核对）。追加数是数据相关的——导入
+ *   的员工带 importBatch，按规则不追加，所以本轮追加数是 0，不硬断言它是 1。
  *
  * 用法：
  *   npm run test:export-si
@@ -51,9 +53,11 @@ const DB_SHEET = "数据库";
 const DB_RENAME_ROW = 100; // 数据库表里改名的行（须在原模板里有名字）
 const DB_FAKE_NAME = "测试甲"; // 库里没有的名字，改名后该行配不上记录
 const DB_FAKE_ID = "110000200001010001"; // 库里没有的身份证号（改名必须连身份证一起改，见 ②b）
-// 社保姓名列 = LAYOUT["社保总名单"].nameCol（= 3）；导出服务在步骤③才 import，
-// 这里先用常量，步骤③会断言它与 LAYOUT 一致，改 LAYOUT 时这里会立刻报错提醒。
+// 社保姓名列 = LAYOUT["社保总名单"].nameCol（= 3）；数据库姓名列 = LAYOUT["数据库"].nameCol（= 5）。
+// 导出服务在步骤③才 import，这里先用常量，步骤③会断言它们与 LAYOUT 一致，
+// 改 LAYOUT 时这里会立刻报错提醒。
 const NAME_COL = 3;
+const DB_NAME_COL = 5;
 
 let pass = 0;
 let fail = 0;
@@ -77,13 +81,20 @@ function arg(name, def) {
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const templatePath = resolve(arg("--template", join(repoRoot, "途虎HR人员登记.xlsx")));
-// 2026-12-02 修 M-1：默认库路径原来写 ./prisma/data/hr.db，仓库正路其实是 ./data/hr.db
-// （.env.example）；盒子上的库在 prisma/data 下只是部署时的实际位置。按顺序取第一个存在的。
+// 2026-12-02 修（第四次复查 medium 1）：DATABASE_URL 里的相对 file: 路径，Prisma
+// 是按 schema 所在目录（prisma/）解析的，不是按仓库根目录。.env.example 的正值是
+// file:../data/hr.db → <仓库>/data/hr.db；按仓库根目录解会跑到仓库的上一级去。
+// 环境变量指的地方不存在时不直接报错，继续往候选列表里找（并写一句警告），
+// 免得一个过期的环境变量把脚本堵死。
 function resolveDbPath() {
   const fromArg = arg("--db");
   if (fromArg) return resolve(fromArg);
   const envUrl = process.env.DATABASE_URL;
-  if (envUrl) return resolve(repoRoot, envUrl.replace(/^file:/, ""));
+  if (envUrl) {
+    const p = resolve(join(repoRoot, "prisma"), envUrl.replace(/^file:/, ""));
+    if (existsSync(p)) return p;
+    console.warn(`警告：DATABASE_URL 指向的库不存在（${p}），继续按默认找法找`);
+  }
   for (const cand of ["data/hr.db", "prisma/data/hr.db"]) {
     const p = join(repoRoot, cand);
     if (existsSync(p)) return p;
@@ -99,6 +110,10 @@ if (!existsSync(dbPath)) {
   console.error(`库不存在：${dbPath}（用 --db 指定，或设 DATABASE_URL；正路是 ./data/hr.db）`);
   process.exit(1);
 }
+// 2026-12-02（第四次复查 minor 6）：写清楚这次用的是哪份模板、哪个库——
+// 盒子上 ./data/hr.db 和 ./prisma/data/hr.db 可能同时存在，读错了旧库测试会悄悄变味。
+console.log(`模板：${templatePath}`);
+console.log(`库：${dbPath}`);
 
 const tmp = mkdtempSync(join(tmpdir(), "si-smoke-"));
 try {
@@ -125,7 +140,7 @@ try {
   if (!origDbWs) throw new Error(`模板里没有「${DB_SHEET}」`);
   const origDbNames = new Map();
   for (let r = 3; r <= origDbWs.rowCount; r++) {
-    const v = origDbWs.getRow(r).getCell(5).value; // 数据库姓名列 = 5（LAYOUT["数据库"].nameCol）
+    const v = origDbWs.getRow(r).getCell(DB_NAME_COL).value; // 数据库姓名列 = 5（LAYOUT["数据库"].nameCol）
     if (v !== null && v !== undefined && String(v).trim() !== "") {
       origDbNames.set(r, String(v).trim());
     }
@@ -161,22 +176,39 @@ try {
   if (!cellRe.test(siXml)) throw new Error(`社保表里找不到 ${String.fromCharCode(64 + NAME_COL)}${GAP_ROW} 格子`);
   zip.file(siPath, siXml.replace(cellRe, ""));
   // ②b 数据库：把 E100 的姓名改成“测试甲”、F100 的身份证改成一个假号
-  // （两个都要改：只改名，② 身份证唯一仍会取到那条记录；只改身份证，⓪a/①
-  // 按姓名仍会取到。姓名+身份证都对不上，①②③ 全落空，④ 从不按姓名猜，
-  // 该行才留空、那个人才追加到表后——这正是 M-3 要锁的“空行计数”。）
+  // （两个都要改：改名后同名桶是空的，①②③ 本来就找不到那条记录；假身份证真正
+  // 拦住的是 ⓪b 的 idConflict——模板身份证与库里那条记录的身份证不同，⓪b 才不
+  // 会把行号对上的记录抓回来。只改名不改身份证时，若那人的名字在模板里是唯一的，
+  // ⓪b 会把记录取回，E100 那行就空不了。）
   const dbPathXml = await sheetXmlPath(DB_SHEET);
   const dbXml = await zip.file(dbPathXml).async("string");
   const dbNameRe = new RegExp(`<c r="E${DB_RENAME_ROW}"([^>]*)><v>(\\d+)</v></c>`);
   const dbIdRe = new RegExp(`<c r="F${DB_RENAME_ROW}"([^>]*)><v>(\\d+)</v></c>`);
   if (!dbNameRe.test(dbXml)) throw new Error(`数据库表里找不到 E${DB_RENAME_ROW} 姓名格子`);
   if (!dbIdRe.test(dbXml)) throw new Error(`数据库表里找不到 F${DB_RENAME_ROW} 身份证格子`);
+  // 2026-12-02（第四次复查 minor 4）：共享字符串表的操作先断言前提再动手——
+  // 必须有 </sst>、uniqueCount 属性、E100/F100 确实是共享字符串格子（t="s"）。
+  // 否则写进去的索引可能是错的：格子若存的是数字，改完会变成一个几千的数，
+  // 测试照样绿（名字对不上），但“假身份证”其实根本没写进去。
+  if (!new RegExp(`E${DB_RENAME_ROW}"[^>]*t="s"`).test(dbXml)) {
+    throw new Error(`E${DB_RENAME_ROW} 不是共享字符串格子，换个行`);
+  }
+  if (!new RegExp(`F${DB_RENAME_ROW}"[^>]*t="s"`).test(dbXml)) {
+    throw new Error(`F${DB_RENAME_ROW} 不是共享字符串格子，换个行`);
+  }
   const ssXml = await zip.file("xl/sharedStrings.xml").async("string");
-  const uniqueCount = Number(ssXml.match(/uniqueCount="(\d+)"/)?.[1] ?? ssXml.split("<si>").length - 1);
+  if (!ssXml.includes("</sst>") || !/uniqueCount="\d+"/.test(ssXml)) {
+    throw new Error("共享字符串表格式不对（没有 </sst> 或 uniqueCount），无法追加");
+  }
+  const uniqueCount = Number(ssXml.match(/uniqueCount="(\d+)"/)[1]);
   const totalCount = Number(ssXml.match(/ count="(\d+)"/)?.[1] ?? 0);
   const newSsXml = ssXml
     .replace(/uniqueCount="\d+"/, `uniqueCount="${uniqueCount + 2}"`)
     .replace(/ count="\d+"/, ` count="${totalCount + 2}"`)
     .replace("</sst>", `<si><t>${DB_FAKE_NAME}</t></si><si><t>${DB_FAKE_ID}</t></si></sst>`);
+  if (!newSsXml.includes(`<si><t>${DB_FAKE_NAME}</t></si>`)) {
+    throw new Error("往共享字符串表里追加失败");
+  }
   zip.file("xl/sharedStrings.xml", newSsXml);
   const dbXml2 = dbXml
     .replace(dbNameRe, `<c r="E${DB_RENAME_ROW}"$1><v>${uniqueCount}</v></c>`)
@@ -199,11 +231,43 @@ try {
     pathToFileURL(join(repoRoot, "lib", "excel-export-service.ts")).href
   );
   const nameCol = LAYOUT[SHEET].nameCol;
-  assert.strictEqual(
-    nameCol,
-    NAME_COL,
-    `LAYOUT 社保姓名列变了（${NAME_COL} → ${nameCol}），同步改脚本顶部的 NAME_COL`
-  );
+  // 2026-12-02（第四次复查 minor 5/7）：列号断言也走 check()，失败时记成 ✗ 而不是
+  // 直接抛栈；数据库姓名列同样加一个（此前只有社保有，数据库还写死 5）。
+  check("E0a", "社保姓名列与 LAYOUT 一致", () => {
+    assert.strictEqual(
+      nameCol,
+      NAME_COL,
+      `LAYOUT 社保姓名列变了（${NAME_COL} → ${nameCol}），同步改脚本顶部的 NAME_COL`
+    );
+  });
+  check("E0b", "数据库姓名列与 LAYOUT 一致", () => {
+    assert.strictEqual(
+      LAYOUT[DB_SHEET].nameCol,
+      DB_NAME_COL,
+      `LAYOUT 数据库姓名列变了（${DB_NAME_COL} → ${LAYOUT[DB_SHEET].nameCol}），同步改脚本顶部的 DB_NAME_COL`
+    );
+  });
+  // E0 前提（第四次复查 medium 2）：E7 能成立，要求库里第 100 行那条记录的身份证
+  // 非空——若身份证为空，⓪b 的 idConflict 拦不住，记录会被抓回那行，E7 就红了。
+  // 先验再测，免得数据一换、E7 莫名其妙红了还不知道是前提变了。
+  const { PrismaClient } = await import("@prisma/client");
+  const pre = new PrismaClient();
+  let dbRow100;
+  try {
+    dbRow100 = await pre.employee.findFirst({
+      where: { sourceRowNo: DB_RENAME_ROW },
+      select: { name: true, idCardNo: true },
+    });
+  } finally {
+    await pre.$disconnect();
+  }
+  check("E0", `前提：库里第 ${DB_RENAME_ROW} 行的记录存在且身份证非空`, () => {
+    assert.ok(dbRow100, `库里没有 sourceRowNo=${DB_RENAME_ROW} 的记录`);
+    assert.ok(
+      dbRow100.idCardNo,
+      `库里 sourceRowNo=${DB_RENAME_ROW} 的记录（${dbRow100.name}）身份证为空，E7 的 ⓪b 拦不住`
+    );
+  });
   const { buffer, stats } = await exportExcel();
   const siStat = stats.find((s) => s.sheet === SHEET);
   console.log(`导出统计：${siStat?.note ?? "(无)"}`);
@@ -271,6 +335,9 @@ try {
   check("E9", "数据库导出人数 = 模板人数 − 空行数 + 追加数（报告计数与实际输出一致）", () => {
     // 模板 2041 人里本来就有 18 行配不上（干净导出也是 18），改名又加 1 行 → 19；
     // 追加数是数据相关的（本轮为 0）。用报告里的数反推，计数错了就露馅。
+    // 下限 guard：导出 0 人时等式也能成立（0 = 2041 − 2041 + 0），那是拿错库的
+    // 空跑，必须先拦住。
+    assert.ok(outDbNames.size > 0, "数据库导出 0 人——库可能拿错了");
     const missing = Number(dbStat?.note.match(/(\d+) 行未匹配到记录/)?.[1] ?? 0);
     const appended = Number(dbStat?.note.match(/另有 (\d+) 条追加到表后/)?.[1] ?? 0);
     assert.strictEqual(
