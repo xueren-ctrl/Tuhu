@@ -350,6 +350,99 @@ try {
       `导出 ${outDbNames.size} 人，模板 ${origDbNames.size} 人，报告空 ${missing} 行、追加 ${appended} 条`
     );
   });
+
+  // ---------- ⑥ 2026-12-02 对比跟进：招聘/薪资镜像列 + 离职多段匹配 ----------
+  // 模板的招聘/薪资/离职表没被 ② 的改动碰过（只改了社保 C30 与数据库 E100/F100），
+  // 这里直接拿原模板的缓存值当期望值，断言“导出 = 人工表”。
+  const cellText = (ws, r, c) => {
+    const v = ws.getRow(r).getCell(c).value;
+    if (v === null || v === undefined) return "";
+    if (typeof v === "object" && "result" in v) return String(v.result ?? "").trim();
+    if (v instanceof Date) return v.toISOString().slice(0, 10);
+    return String(v).trim();
+  };
+  const cellDate = (ws, r, c) => {
+    const t = cellText(ws, r, c);
+    const m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(t);
+    return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : t;
+  };
+  const rowsByName = (ws, nameCol, fromRow, name) => {
+    const rows = [];
+    for (let r = fromRow; r <= ws.rowCount; r++) {
+      if (cellText(ws, r, nameCol) === name) rows.push(r);
+    }
+    return rows;
+  };
+  const tplSalaryWs = origWb.getWorksheet("薪资表");
+  const tplRecruitWs = origWb.getWorksheet("招聘面试登记表");
+  const tplResignWs = origWb.getWorksheet("离职");
+  const outSalaryWs = outWb.getWorksheet("薪资表");
+  const outRecruitWs = outWb.getWorksheet("招聘面试登记表");
+  const outResignWs = outWb.getWorksheet("离职");
+  if (!tplSalaryWs || !tplRecruitWs || !tplResignWs) throw new Error("模板里没有 薪资表/招聘面试登记表/离职");
+  if (!outSalaryWs || !outRecruitWs || !outResignWs) throw new Error("导出结果里没有 薪资表/招聘面试登记表/离职");
+  // 招聘姓名列 2、薪资姓名列 4（写回侧 RECRUIT_COLUMNS / SALARY_COLUMNS 的列序）；
+  // 离职姓名列走 LAYOUT。数据起始行走 LAYOUT。
+  const SALARY_NAME_COL = 4;
+  const RECRUIT_NAME_COL = 2;
+  const resignNameCol = LAYOUT["离职"].nameCol;
+  const salaryStart = LAYOUT["薪资表"].dataStart;
+  const recruitStart = LAYOUT["招聘面试登记表"].dataStart;
+  const resignStart = LAYOUT["离职"].dataStart;
+
+  check("E10", "薪资表第 7 列「备注」= 人工表的薪资条款，不是库备注（地址）", () => {
+    const rows = rowsByName(tplSalaryWs, SALARY_NAME_COL, salaryStart, "周达维");
+    assert.strictEqual(rows.length, 1, `模板薪资表里周达维应有 1 行，实有 ${rows.length} 行`);
+    const r = rows[0];
+    const tplVal = cellText(tplSalaryWs, r, 7);
+    assert.ok(tplVal.includes("首月保障"), `模板薪资表周达维第 7 列不是薪资条款，实为「${tplVal}」`);
+    assert.strictEqual(cellText(outSalaryWs, r, 7), tplVal, `导出第 7 列应为「${tplVal}」`);
+  });
+  check("E11", "薪资表序号沿用原名单（跳过 148），不重排", () => {
+    const tplSeqs = [];
+    const outSeqs = [];
+    for (let r = salaryStart; r <= tplSalaryWs.rowCount; r++) {
+      if (cellText(tplSalaryWs, r, SALARY_NAME_COL) === "") continue;
+      tplSeqs.push(cellText(tplSalaryWs, r, 1));
+      outSeqs.push(cellText(outSalaryWs, r, 1));
+    }
+    assert.ok(tplSeqs.length > 0, "模板薪资表读不到序号");
+    assert.deepStrictEqual(outSeqs, tplSeqs, "导出薪资表序号与原名单不一致（重排了）");
+  });
+  check("E12", "招聘/薪资的证件列没有 \"0\"（无证件留空，不写 0）", () => {
+    const zeros = [];
+    for (let r = recruitStart; r <= outRecruitWs.rowCount; r++) {
+      for (const c of [12, 13]) {
+        if (cellText(outRecruitWs, r, c) === "0") zeros.push(`招聘 R${r} C${c}`);
+      }
+    }
+    for (let r = salaryStart; r <= outSalaryWs.rowCount; r++) {
+      for (const c of [10, 11]) {
+        if (cellText(outSalaryWs, r, c) === "0") zeros.push(`薪资 R${r} C${c}`);
+      }
+    }
+    assert.deepStrictEqual(zeros, []);
+  });
+  check("E13", "招聘表第 4 列「职位」= 面试时的职位，不被库里当前工种覆盖", () => {
+    const rows = rowsByName(tplRecruitWs, RECRUIT_NAME_COL, recruitStart, "李海洋");
+    assert.strictEqual(rows.length, 1, `模板招聘表里李海洋应有 1 行，实有 ${rows.length} 行`);
+    const r = rows[0];
+    const tplVal = cellText(tplRecruitWs, r, 4);
+    assert.strictEqual(tplVal, "技术店长", `模板招聘表李海洋第 4 列应为「技术店长」，实为「${tplVal}」`);
+    assert.strictEqual(cellText(outRecruitWs, r, 4), tplVal, `导出第 4 列应为「${tplVal}」`);
+  });
+  check("E14", "离职表魏祖凯三行各分一段（2021-06-26 / 2022-05-01 / 2023-12-24），不重复", () => {
+    const rows = rowsByName(outResignWs, resignNameCol, resignStart, "魏祖凯");
+    assert.deepStrictEqual(rows, [169, 525, 943], `导出离职表里魏祖凯应在 169/525/943 行，实为 ${JSON.stringify(rows)}`);
+    assert.deepStrictEqual(
+      rows.map((r) => cellDate(outResignWs, r, 3)),
+      ["2021-06-26", "2022-05-01", "2023-12-24"]
+    );
+  });
+  check("E15", "离职表袁斯荣 R144 入职日期 = 2020-07-02（不配到在职那条，不留空）", () => {
+    assert.strictEqual(cellText(outResignWs, 144, resignNameCol), "袁斯荣");
+    assert.strictEqual(cellDate(outResignWs, 144, 3), "2020-07-02");
+  });
 } finally {
   // 先切回仓库根目录再删临时目录：Windows 上删不掉当前工作目录
   try {

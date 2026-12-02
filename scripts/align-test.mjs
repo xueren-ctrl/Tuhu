@@ -18,10 +18,11 @@
  * 运行：npm run test:align   （纯单元，不连数据库、不碰生产数据）
  */
 import assert from "node:assert";
+import ExcelJS from "exceljs";
 
 // 项目无 "type":"module"，tsx 把 .ts 按 CJS 解析，静态具名 import 取不到具名导出；
 // 改用动态 import()（与 tenure-test.mjs / masking-test.mjs 同一可行模式）。
-const { alignToOriginalOrder, resolveWriteTargets } = await import(
+const { alignToOriginalOrder, resolveWriteTargets, readOriginalOrder } = await import(
   "../lib/excel-export-service.ts"
 );
 
@@ -174,6 +175,99 @@ check("SI-10", "M1：行号对上的记录名字仍在模板里（行号错位/�
   assert.strictEqual(aligned[1], null);
   assert.strictEqual(aligned[2]?.sourceRowNo, 2);
   assert.strictEqual(aligned[2]?.name, "乙");
+});
+
+check("SI-11", "2026-12-02 对比：魏祖凯三行同名同入职同身份证，三段任职各分一段，不重复、不取在职记录", () => {
+  // 模板三行一模一样（人工把第一段入职日期抄了三遍）；库里三段已离职 + 一条在职无入职日期
+  const ent = (row) => ({
+    row,
+    name: "魏祖凯",
+    hireDate: "2021-06-26",
+    idCard: "110101199001011234",
+    phone: "13532322412",
+  });
+  const emp = (sourceRowNo, status, hireDate, phone) => ({
+    sourceRowNo,
+    name: "魏祖凯",
+    status,
+    hireDate: hireDate ? new Date(hireDate + "T00:00:00.000Z") : null,
+    idCardNo: "110101199001011234",
+    phone,
+  });
+  const aligned = alignToOriginalOrder(
+    [ent(169), ent(525), ent(943)],
+    [
+      emp(352, "RESIGNED", "2021-06-26", "13532322412"),
+      emp(709, "RESIGNED", "2022-05-01", "13532322412"),
+      emp(1127, "RESIGNED", "2023-12-24", "13433005324"),
+      emp(2048, "ACTIVE", null, "15243902015"),
+    ],
+    {
+      reuseExhausted: true,
+      onlyStatuses: ["RESIGNED"],
+      append: (r) => String(r.status) === "RESIGNED",
+    }
+  );
+  assert.strictEqual(aligned.length, 3);
+  assert.strictEqual(aligned[0]?.sourceRowNo, 352);
+  assert.strictEqual(aligned[1]?.sourceRowNo, 709);
+  assert.strictEqual(aligned[2]?.sourceRowNo, 1127);
+  assert.notStrictEqual(aligned[2], aligned[1]);
+});
+
+check("SI-12", "2026-12-02 对比：袁斯荣两行重复，同身份证只剩在职记录时不取，复用已离职那段", () => {
+  const ent = (row) => ({
+    row,
+    name: "袁斯荣",
+    hireDate: "2020-07-02",
+    idCard: "360121199811201210",
+    phone: "15270849570",
+  });
+  const aligned = alignToOriginalOrder(
+    [ent(52), ent(144)],
+    [
+      {
+        sourceRowNo: 235,
+        name: "袁斯荣",
+        status: "RESIGNED",
+        hireDate: new Date("2020-07-02T00:00:00.000Z"),
+        idCardNo: "360121199811201210",
+        phone: "15270849570",
+      },
+      {
+        sourceRowNo: 327,
+        name: "袁斯荣",
+        status: "ACTIVE",
+        hireDate: null,
+        idCardNo: "360121199811201210",
+        phone: "15270849570",
+      },
+    ],
+    {
+      reuseExhausted: true,
+      onlyStatuses: ["RESIGNED"],
+      append: (r) => String(r.status) === "RESIGNED",
+    }
+  );
+  assert.strictEqual(aligned.length, 2);
+  assert.strictEqual(aligned[0]?.sourceRowNo, 235);
+  assert.strictEqual(aligned[1]?.sourceRowNo, 235);
+  assert.strictEqual(aligned[1], aligned[0]);
+});
+
+check("SI-13", "读原表：身份证/电话互换行，身份证取电话列的值，电话取身份证列的值", () => {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("离职");
+  // 表头第 2 行，数据第 3 行；姓名列 5、入职列 3、身份证列 6、电话列 7
+  ws.getRow(3).getCell(5).value = "袁斯荣";
+  ws.getRow(3).getCell(3).value = "2020-07-02";
+  ws.getRow(3).getCell(6).value = "15270849570"; // 身份证列里是手机号
+  ws.getRow(3).getCell(7).value = "360121199811201210"; // 电话列里是身份证
+  const entries = readOriginalOrder(ws, 5, 2, 3, 6);
+  assert.strictEqual(entries.length, 1);
+  assert.strictEqual(entries[0].idCard, "360121199811201210");
+  assert.strictEqual(entries[0].phone, "15270849570");
+  assert.strictEqual(entries[0].hireDate, "2020-07-02");
 });
 
 console.log(`\n${pass} 通过，${fail} 失败`);

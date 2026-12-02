@@ -376,7 +376,7 @@ function toHireIso(v: unknown): string {
  * 「姓名+身份证+入职日期」三键都相同、无法区分时作最后一道区分
  * （如罗龙平行 192/198：同名、无身份证、同入职日期，只有电话不同）。
  */
-function readOriginalOrder(
+export function readOriginalOrder(
   ws: ExcelJS.Worksheet,
   nameCol: number,
   headerRow: number,
@@ -393,14 +393,19 @@ function readOriginalOrder(
       let idCard = "";
       let phone = "";
       if (readId) {
-        const idRaw = normalizeIdCard(cellToText(ws.getRow(r).getCell(idCardCol!).value));
+        const idCell = cellToText(ws.getRow(r).getCell(idCardCol!).value);
+        const phoneCell = cellToText(ws.getRow(r).getCell(idCardCol! + 1).value);
+        const idRaw = normalizeIdCard(idCell);
         idCard = idRaw ?? "";
         // 身份证/电话互换行：身份证列不是身份证、电话列（下一列）是身份证时，
         // 取电话列的值（与 parser 3.1 同一判断，否则该行会被误判为身份证冲突而留空）。
-        const phoneRaw = normalizePhoneKeepRaw(cellToText(ws.getRow(r).getCell(idCardCol! + 1).value));
+        // 2026-12-02 补：互换时电话也要跟着换回来——身份证列里放的是手机号；
+        // 只修身份证不修电话，电话会留着身份证号，步骤 ③（按电话区分）对这 101 行失效。
+        const phoneRaw = normalizePhoneKeepRaw(phoneCell);
         phone = phoneRaw ?? "";
-        if (!looksIdCard(idRaw) && looksIdCard(normalizeIdCard(phoneRaw))) {
-          idCard = normalizeIdCard(phoneRaw) ?? "";
+        if (!looksIdCard(idRaw) && looksIdCard(normalizeIdCard(phoneCell))) {
+          idCard = normalizeIdCard(phoneCell) ?? "";
+          phone = normalizePhoneKeepRaw(idCell) ?? "";
         }
       }
       out.push({
@@ -470,9 +475,21 @@ function alignToOriginalOrder(
     matchSourceRow?: boolean;
     /** 模板行身份证与全部候选记录身份证都非空且不同、被迫留空时调用 */
     onIdMismatch?: (ent: { name: string; hireDate?: string; idCard?: string }) => void;
+    /**
+     * 仅取这些状态的记录（人员类表用）：步骤 ②/③ 是“按身份证/电话认人”的
+     * 兜底，认到人但拿错段（在职记录进了离职表）比留空更糟——
+     * 2026-12-02 对比：袁斯荣 R144 经 ② 取到在职记录（无入职日期），
+     * 而已离职、入职 2020-07-02 的记录早被 R52 取走；魏祖凯 R943 经 ②
+     * 本应取到剩下那段（2023-12-24），却因在职记录占着唯一名额而落空。
+     * 只传真实存在的员工状态（ACTIVE/RESIGNED）；南昌3店/运营部等
+     * 虚拟状态（NC3/OPS/OPS_RESIGNED）不传（不限制）。
+     * 步骤 ①（姓名+入职日期）不受此限——在职行可能配到离职那段
+     * （江新旺：在职行写技术店长，来自离职那段）。
+     */
+    onlyStatuses?: string[];
   } = {}
 ): (Record<string, unknown> | null)[] {
-  const { append = () => true, reuseExhausted = false, matchSourceRow = false, onIdMismatch } = opts;
+  const { append = () => true, reuseExhausted = false, matchSourceRow = false, onIdMismatch, onlyStatuses } = opts;
   const byName = new Map<string, Record<string, unknown>[]>();
   for (const r of rows) {
     const k = String(r.name ?? "");
@@ -495,6 +512,9 @@ function alignToOriginalOrder(
     return entId !== "" && rid !== "" && entId !== rid;
   };
   const used = new Set<Record<string, unknown>>();
+  /** 步骤 ②/③ 的候选是否合本表状态（不传 onlyStatuses 时不限） */
+  const statusOk = (r: Record<string, unknown>): boolean =>
+    !onlyStatuses || onlyStatuses.includes(String(r.status));
   /** 模板里出现过的所有姓名（M1：⓪b 命中记录的名字若仍在模板里，行号不可信） */
   const templateNames = new Set(originalEntries.map((e) => e.name));
   /** sourceRowNo → 全部记录（索引，只为提速：旧代码每次都全库 filter，O(n·m)；语义不变） */
@@ -559,14 +579,16 @@ function alignToOriginalOrder(
     // ② 身份证唯一：未使用的同身份证记录恰好 1 条 → 取。
     //    多条说明是重复入职（同身份证多段任职），身份证分不出是哪一段，不取。
     //    （模板入职日期错/缺时，身份证唯一仍能定位到人。）
+    //    2026-12-02：只取本表状态的记录——同身份证只剩一条在职记录时，
+    //    离职行取它就是拿错段（袁斯荣 R144）；宁可留空走复用。
     if (!pick && entId) {
-      const idHits = unused.filter((r) => recId(r) === entId);
+      const idHits = unused.filter((r) => recId(r) === entId && statusOk(r));
       if (idHits.length === 1) pick = idHits[0];
     }
     // ③ 电话相同且唯一、且身份证不冲突
     if (!pick && ent.phone) {
       const phoneHits = unused.filter(
-        (r) => recPhone(r) === ent.phone && !idConflict(entId, r)
+        (r) => recPhone(r) === ent.phone && !idConflict(entId, r) && statusOk(r)
       );
       if (phoneHits.length === 1) pick = phoneHits[0];
     }
@@ -722,12 +744,22 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
     // 迁移校验口径：行集合 = 原表行（顺序、行数不变）；
     // 同名多行复用同一条档案；只有「导入之后新增」的员工才追加到末尾
     let idMismatch = 0;
+    // 步骤 ②/③ 只取本表状态的记录（在职→ACTIVE，离职→RESIGNED）：
+    // 身份证/电话兜底认到人但拿错段，比留空更糟（2026-12-02 对比：
+    // 袁斯荣 R144 取到在职记录、魏祖凯 R943 错失最后一段）。
+    // 南昌3店/运营部/运营部离职的状态是虚拟的（NC3/OPS/OPS_RESIGNED，
+    // 员工库里没有这些状态），不限制。
+    const SHEET_ONLY_STATUSES: Record<string, string[]> = {
+      在职: ["ACTIVE"],
+      离职: ["RESIGNED"],
+    };
     const aligned = alignToOriginalOrder(entries, allRows, {
       reuseExhausted: true,
       append: (r) => !r.importBatch && statuses.includes(String(r.status)),
       onIdMismatch: () => {
         idMismatch++;
       },
+      ...(SHEET_ONLY_STATUSES[sheet] ? { onlyStatuses: SHEET_ONLY_STATUSES[sheet] } : {}),
     });
 
     // 写入的物理行号：原有行按原行号回填，追加的新员工接在最后一行之后
@@ -1004,6 +1036,21 @@ async function writeRecruitAndSalarySheets(
     { sheet: "薪资表", cols: SALARY_COLUMNS },
   ];
 
+  /**
+   * 镜像优先的列（2026-12-02 对比）：档案字段与镜像列不是同一个概念，
+   * 镜像才是权威，镜像有值时直接用镜像，不用档案值。
+   *  薪资表第 7 列「备注」：薪资条款只存在于薪资表镜像里；库里的 salaryTerms
+   *  字段被旧导入错填了地址，档案算出的 __salaryNote__ 是地址，不是薪资条款。
+   *  招聘表第 4 列「职位」：面试时的职位；档案里的 jobGradeRaw 是当前工种
+   *  （如人工“机修”被写成“青铜机修技师”）。
+   */
+  const MIRROR_WINS: Record<string, Set<number>> = {
+    招聘面试登记表: new Set([4]),
+    薪资表: new Set([7]),
+  };
+  /** 证件列：库里 "0" 表示无证件（导入遗留），人工表留空；"0" 按空处理 */
+  const DOC_FIELDS = new Set(["docResume", "docInterviewEvaluation", "docOnboardingForm"]);
+
   for (const sp of spec) {
     const ws = wb.getWorksheet(sp.sheet);
     const layout = LAYOUT[sp.sheet];
@@ -1049,7 +1096,10 @@ async function writeRecruitAndSalarySheets(
         matched++;
         // 已建档 → 用最新档案算出的值（软件里改过，这里立刻反映）
         vals = employeeValues(e, storeNames, new Map(), now);
-        vals.__seq__ = String(i + 1);
+        // 序号沿用原名单（人工表有跳号，如薪资表跳过 148、从 2 开始），不重排；
+        // 原名单没有序号才编号（2026-12-02 对比：重排导致 218 格错位）。
+        const mirrorSeq = String(cells[0] ?? "").trim();
+        vals.__seq__ = mirrorSeq || String(i + 1);
       } else {
         // 未建档 → 保留导入时的原始名单值（cellsJson 数组，下标 = 列号-1）
         vals = {};
@@ -1065,12 +1115,21 @@ async function writeRecruitAndSalarySheets(
         let v: string | number;
         if (e) {
           if (!field) continue;
-          v = vals[field] ?? "";
-          // ⚠️ 档案里这一项是空的 → 退回原名单的值。
-          //    否则「已建档」的行会被空值覆盖（实测面试地点 16 处、招聘人 7 处丢失）。
-          if (v === "") {
-            const raw = String(cells[c - 1] ?? "").trim();
-            if (raw && raw !== NOT_FOUND) v = raw;
+          const rawMirror = String(cells[c - 1] ?? "").trim();
+          const mirrorOk = rawMirror !== "" && rawMirror !== NOT_FOUND;
+          // 镜像优先列：镜像有值时直接用镜像（档案字段与镜像列不是同一概念）。
+          if (MIRROR_WINS[sp.sheet]?.has(c) && mirrorOk) {
+            v = rawMirror;
+          } else {
+            v = vals[field] ?? "";
+            // 证件列：库里 "0" 表示无证件，人工表留空；"0" 按空处理，
+            // 再走下面的镜像回退（镜像是 √ 或空白）。
+            if (v === "0" && DOC_FIELDS.has(field)) v = "";
+            // ⚠️ 档案里这一项是空的 → 退回原名单的值。
+            //    否则「已建档」的行会被空值覆盖（实测面试地点 16 处、招聘人 7 处丢失）。
+            if (v === "") {
+              if (mirrorOk) v = rawMirror;
+            }
           }
         } else {
           v = vals[`c${c}`] ?? "";
