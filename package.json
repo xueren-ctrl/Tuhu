@@ -33,6 +33,7 @@
     "test:tenure": "tsx scripts/tenure-test.mjs",
     "test:masking": "tsx scripts/masking-test.mjs",
     "test:align": "tsx scripts/align-test.mjs",
+    "test:export-si": "tsx scripts/export-si-smoke.mjs",
     "check:auth": "node scripts/check-auth-coverage.mjs",
     "check:hooks": "node scripts/check-react-hooks.mjs",
     "test:cleanup": "tsx scripts/cleanup-test-data.ts",

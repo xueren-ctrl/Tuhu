@@ -161,6 +161,21 @@ check("SI-09", "S2：两条记录共用一个源行号（split 行）时不猜�
   assert.strictEqual(unnamed[0], null);
 });
 
+check("SI-10", "M1：行号对上的记录名字仍在模板里（行号错位/孪生）时不取，宁可两行都空", () => {
+  // 模板第 2 行写甲、第 3 行写乙；库里 sourceRowNo 2 的记录却叫乙（行号已错位）
+  // ——若按行号硬取，乙会被写进甲的行、整块顺着错位；M1 要求两行都留空
+  const aligned = alignToOriginalOrder(
+    [tpl(2, "甲"), tpl(3, "乙")],
+    [rec(2, "乙")],
+    { matchSourceRow: true }
+  );
+  assert.strictEqual(aligned.length, 3);
+  assert.strictEqual(aligned[0], null);
+  assert.strictEqual(aligned[1], null);
+  assert.strictEqual(aligned[2]?.sourceRowNo, 2);
+  assert.strictEqual(aligned[2]?.name, "乙");
+});
+
 console.log(`\n${pass} 通过，${fail} 失败`);
 if (fail > 0) {
   console.log(failures.join("\n"));

@@ -464,6 +464,8 @@ function alignToOriginalOrder(
      * 数据库表、社保总名单传 true：模板就是导入源文件，模板行号 = 记录
      * sourceRowNo，可 1:1 精确直配。人员类表（在职/离职/运营部…）的行号
      * 与数据库源行号无关，绝不能传（行号巧合会对上另一个人）。
+     * ⓪b 全库兜底只在同名桶里找不到时才用，且被取记录的名字不能仍在
+     * 模板里出现（M1：行号错位/软删除孪生时，名字在模板里=行号不可信）。
      */
     matchSourceRow?: boolean;
     /** 模板行身份证与全部候选记录身份证都非空且不同、被迫留空时调用 */
@@ -493,6 +495,15 @@ function alignToOriginalOrder(
     return entId !== "" && rid !== "" && entId !== rid;
   };
   const used = new Set<Record<string, unknown>>();
+  /** 模板里出现过的所有姓名（M1：⓪b 命中记录的名字若仍在模板里，行号不可信） */
+  const templateNames = new Set(originalEntries.map((e) => e.name));
+  /** sourceRowNo → 全部记录（M1：⓪b 的“恰好 1 条”要对全库计数，不只看未使用的） */
+  const byRow = new Map<number, Record<string, unknown>[]>();
+  for (const r of rows) {
+    const k = typeof r.sourceRowNo === "number" ? r.sourceRowNo : -1;
+    if (!byRow.has(k)) byRow.set(k, []);
+    byRow.get(k)!.push(r);
+  }
   /** 某条模板行取到的档案，按「姓名|入职日期|身份证」记，供重复补录行复用同一段 */
   const pickedByKey = new Map<string, Record<string, unknown>>();
   const entryKey = (e: { name: string; hireDate?: string; idCard?: string }): string =>
@@ -508,12 +519,19 @@ function alignToOriginalOrder(
     //    桶里没有时，若全库恰好只有 1 条未使用记录对上该行号、且身份证不冲突，
     //    也取——姓名在系统里改过时，行号才是身份（社保表模板行只有姓名，
     //    改名就靠这一条；数据库表同理）。2026-12-02 修 S2。
+    //    2026-12-02 修 M1：被取记录的名字若仍出现在模板里（人工改行号导致
+    //    整块错位、或软删除孪生记录只剩一条），行号不可信——宁可留空。
     if (!pick && matchSourceRow && ent.row !== undefined) {
       pick = unused.find((r) => r.sourceRowNo === ent.row);
     }
     if (!pick && matchSourceRow && ent.row !== undefined) {
-      const rowHits = rows.filter((r) => r.sourceRowNo === ent.row);
-      if (rowHits.length === 1 && !used.has(rowHits[0]) && !idConflict(entId, rowHits[0])) {
+      const rowHits = byRow.get(ent.row) ?? [];
+      if (
+        rowHits.length === 1 &&
+        !used.has(rowHits[0]) &&
+        !idConflict(entId, rowHits[0]) &&
+        !templateNames.has(String(rowHits[0].name ?? ""))
+      ) {
         pick = rowHits[0];
       }
     }
@@ -895,6 +913,8 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
         }
       }
       // 2026-12-02 修 S4：空行数、追加数写进报告，别让“名单 67 人”掩盖空白行
+      // 2026-12-02 修 M4：措辞不用“库中已无”——改名/错位导致的空行，人还在库里，
+      // 只是没配上记录；写“未匹配到记录”才不会误导。
       const missing = aligned.filter((r) => r === null).length;
       const appended = aligned.length - original.length;
       stats.push({
@@ -903,7 +923,7 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
         written,
         note:
           `名单 ${entries.length} 人 × 5 列实值（原表本来就没公式）` +
-          (missing ? `；其中 ${missing} 行原表有、库中已无，保持空白` : "") +
+          (missing ? `；其中 ${missing} 行未匹配到记录，保持空白` : "") +
           (appended ? `；另有 ${appended} 条追加到表后` : ""),
       });
       } // 社保 0 行保护的 else
