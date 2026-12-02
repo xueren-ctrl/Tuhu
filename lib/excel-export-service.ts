@@ -497,12 +497,12 @@ function alignToOriginalOrder(
   const used = new Set<Record<string, unknown>>();
   /** 模板里出现过的所有姓名（M1：⓪b 命中记录的名字若仍在模板里，行号不可信） */
   const templateNames = new Set(originalEntries.map((e) => e.name));
-  /** sourceRowNo → 全部记录（M1：⓪b 的“恰好 1 条”要对全库计数，不只看未使用的） */
+  /** sourceRowNo → 全部记录（索引，只为提速：旧代码每次都全库 filter，O(n·m)；语义不变） */
   const byRow = new Map<number, Record<string, unknown>[]>();
   for (const r of rows) {
-    const k = typeof r.sourceRowNo === "number" ? r.sourceRowNo : -1;
-    if (!byRow.has(k)) byRow.set(k, []);
-    byRow.get(k)!.push(r);
+    if (typeof r.sourceRowNo !== "number") continue;
+    if (!byRow.has(r.sourceRowNo)) byRow.set(r.sourceRowNo, []);
+    byRow.get(r.sourceRowNo)!.push(r);
   }
   /** 某条模板行取到的档案，按「姓名|入职日期|身份证」记，供重复补录行复用同一段 */
   const pickedByKey = new Map<string, Record<string, unknown>>();
@@ -773,7 +773,7 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
       written,
       note:
         `按原表顺序写 ${aligned.length} 行 × ${cols.filter(Boolean).length} 列实值（0 公式）` +
-        (missing ? `；其中 ${missing} 行原表有、库中已无，保持空白` : "") +
+        (missing ? `；其中 ${missing} 行未匹配到记录，保持空白` : "") +
         (idMismatch
           ? `；其中 ${idMismatch} 行因身份证号与库中同名记录不一致而留空（宁可空着也不张冠李戴）`
           : ""),
@@ -829,12 +829,18 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
           if (putCell(ws, target, c, vals[field] ?? "")) written++;
         }
       }
+      // 2026-12-02 修 M-3：数据库分支也写空行数、追加数——M1 的名字校验是全局的，
+      // 数据库表上改名撞上重名时会留空+追加，没有计数就悄悄发生了，跟社保 S4 一个道理。
+      const missing = aligned.filter((r) => r === null).length;
+      const appended = aligned.length - entries.length;
       stats.push({
         sheet,
         rows: aligned.length,
         written,
         note:
           `全部 ${rows.length} 名员工 × ${cols.filter(Boolean).length} 列实值（不受状态限制，0 公式）` +
+          (missing ? `；其中 ${missing} 行未匹配到记录，保持空白` : "") +
+          (appended ? `；另有 ${appended} 条追加到表后` : "") +
           (idMismatch
             ? `；其中 ${idMismatch} 行因身份证号与库中同名记录不一致而留空（宁可空着也不张冠李戴）`
             : ""),
