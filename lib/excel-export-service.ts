@@ -461,9 +461,9 @@ function alignToOriginalOrder(
     append?: (r: Record<string, unknown>) => boolean;
     reuseExhausted?: boolean;
     /**
-     * 仅数据库表传 true：模板就是导入源文件，模板行号 = 员工 sourceRowNo，
-     * 可 1:1 精确直配。人员类表（在职/离职/运营部…）的行号与数据库源行号
-     * 无关，绝不能传（行号巧合会对上另一个人）。
+     * 数据库表、社保总名单传 true：模板就是导入源文件，模板行号 = 记录
+     * sourceRowNo，可 1:1 精确直配。人员类表（在职/离职/运营部…）的行号
+     * 与数据库源行号无关，绝不能传（行号巧合会对上另一个人）。
      */
     matchSourceRow?: boolean;
     /** 模板行身份证与全部候选记录身份证都非空且不同、被迫留空时调用 */
@@ -503,9 +503,19 @@ function alignToOriginalOrder(
     const bucket = byName.get(ent.name) ?? [];
     const unused = bucket.filter((r) => !used.has(r));
     let pick: Record<string, unknown> | undefined;
-    // ⓪ 源行号相同（仅数据库表）：模板行号 = 导入源行号，精确直配
+    // ⓪ 源行号相同：模板行号 = 导入源行号，精确直配。
+    //    先在同名桶里找（原有行为；split 行共用一个源行号时，桶是唯一防串位的）。
+    //    桶里没有时，若全库恰好只有 1 条未使用记录对上该行号、且身份证不冲突，
+    //    也取——姓名在系统里改过时，行号才是身份（社保表模板行只有姓名，
+    //    改名就靠这一条；数据库表同理）。2026-12-02 修 S2。
     if (!pick && matchSourceRow && ent.row !== undefined) {
       pick = unused.find((r) => r.sourceRowNo === ent.row);
+    }
+    if (!pick && matchSourceRow && ent.row !== undefined) {
+      const rowHits = rows.filter((r) => r.sourceRowNo === ent.row);
+      if (rowHits.length === 1 && !used.has(rowHits[0]) && !idConflict(entId, rowHits[0])) {
+        pick = rowHits[0];
+      }
     }
     // ① 姓名 + 入职日期（用户定：人工表里一条记录的身份就是「人名+入职日期」；
     //    同身份证 = 同一个人入职→离职→又入职，身份证分不出是哪一段，必须用入职日期分段）。
@@ -577,6 +587,26 @@ function alignToOriginalOrder(
     if (!used.has(r)) aligned.push(r);
   }
   return aligned;
+}
+
+/**
+ * 写回物理行号：原有行按原行号回填，追加的记录接在最后一行之后。
+ * 与 ②/③ 分支同一口径（2026-12-02 修 S1：社保分支此前按序号写，
+ * 模板中间一有空行就整体错位；数据库分支一直是这套写法）。
+ */
+export function resolveWriteTargets(
+  originalEntries: Array<{ row?: number }>,
+  alignedLength: number,
+  dataStart: number
+): number[] {
+  const lastOriginalRow = originalEntries.length
+    ? originalEntries[originalEntries.length - 1].row ?? dataStart - 1
+    : dataStart - 1;
+  const targets: number[] = originalEntries.map((e) => e.row ?? dataStart - 1);
+  for (let i = originalEntries.length; i < alignedLength; i++) {
+    targets.push(lastOriginalRow + (i - originalEntries.length) + 1);
+  }
+  return targets;
 }
 
 /** 某表最后一个有数据的行（用于清空残留） */
@@ -814,8 +844,9 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
           note: "系统里没有社保名单数据（SocialInsuranceEntry 未导入），保留原模板内容未清空",
         });
       } else {
+      const original = readOriginalOrder(ws, layout.nameCol, layout.headerRow);
       const aligned = alignToOriginalOrder(
-        readOriginalOrder(ws, layout.nameCol, layout.headerRow),
+        original,
         entries,
         {
           // 社保表模板 = 导入源文件：模板行号 = 社保条目 sourceRowNo，1:1 精确直配。
@@ -824,11 +855,14 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
           matchSourceRow: true,
         }
       );
-      const clearTo = Math.max(lastDataRow(ws, layout.dataStart, layout.lastCol), layout.dataStart + aligned.length - 1);
+      // 2026-12-02 修 S1：写回按原行号（与 ②/③ 分支同一口径），不再按序号写——
+      // 模板中间一有空行，序号写法会把整块人往上提一位。
+      const tplLast = lastDataRow(ws, layout.dataStart, layout.lastCol);
+      const targets = resolveWriteTargets(original, aligned.length, layout.dataStart);
+      const clearTo = Math.max(tplLast, ...targets, layout.dataStart - 1);
       // 第 1 列「序号」是原表的分组序号（合并单元格），不能重写也不能清空
       const seqBefore = new Map<number, string>();
-      for (let i = 0; i < aligned.length; i++) {
-        const t = layout.dataStart + i;
+      for (const t of targets) {
         const v = cellToText(ws.getRow(t).getCell(1).value);
         if (v) seqBefore.set(t, v);
       }
@@ -836,9 +870,11 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
 
       let written = 0;
       for (let i = 0; i < aligned.length; i++) {
-        const target = layout.dataStart + i;
+        const target = targets[i];
         const rec = aligned[i];
         if (!rec) continue;
+        // 超出原模板数据区的行（追加的新增条目）→ 沿用上一行格式（2026-12-02 修 S5）
+        if (target > tplLast) cloneRowStyle(ws, target - 1, target, layout.lastCol);
         const storeId = rec.storeId as number | null;
         const vals: Record<string, string> = {
           store: storeId ? (storeNames.get(storeId) ?? String(rec.storeNameRaw ?? "")) : String(rec.storeNameRaw ?? ""),
@@ -858,11 +894,17 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
           if (putCell(ws, target, c, vals[field] ?? "")) written++;
         }
       }
+      // 2026-12-02 修 S4：空行数、追加数写进报告，别让“名单 67 人”掩盖空白行
+      const missing = aligned.filter((r) => r === null).length;
+      const appended = aligned.length - original.length;
       stats.push({
         sheet,
         rows: aligned.length,
         written,
-        note: `名单 ${entries.length} 人 × 5 列实值（原表本来就没公式）`,
+        note:
+          `名单 ${entries.length} 人 × 5 列实值（原表本来就没公式）` +
+          (missing ? `；其中 ${missing} 行原表有、库中已无，保持空白` : "") +
+          (appended ? `；另有 ${appended} 条追加到表后` : ""),
       });
       } // 社保 0 行保护的 else
     } else {

@@ -8,13 +8,20 @@
  * 修法：社保导出传 matchSourceRow: true（社保模板 = 导入源文件，
  * 模板行号 = 条目 sourceRowNo，1:1 精确直配，与数据库表同一机制）。
  *
+ * 2026-12-02 复查跟进（OpenCode 复查 7cd3667，S1–S4）：
+ * S1 写回按原行号（resolveWriteTargets，与 ②/③ 分支同一口径），不再按序号写；
+ * S2 行号在同名桶里找不到时，全库唯一对上该行号的记录也取（改名后仍能直配）；
+ * S3 补 SI-06/07/08/09，锁住写回行号、改名直配、追加行号与 split 行防串位；
+ * S4 导出报告写空行数与追加数（代码侧，见 lib/excel-export-service.ts 社保分支）。
+ * 另：夹具人名改用甲/乙/丙（S9，此前用的曾锐/张海祥/王威是真实员工姓名）。
+ *
  * 运行：npm run test:align   （纯单元，不连数据库、不碰生产数据）
  */
 import assert from "node:assert";
 
 // 项目无 "type":"module"，tsx 把 .ts 按 CJS 解析，静态具名 import 取不到具名导出；
 // 改用动态 import()（与 tenure-test.mjs / masking-test.mjs 同一可行模式）。
-const { alignToOriginalOrder } = await import(
+const { alignToOriginalOrder, resolveWriteTargets } = await import(
   "../lib/excel-export-service.ts"
 );
 
@@ -40,8 +47,8 @@ const rec = (sourceRowNo, name) => ({ sourceRowNo, name });
 
 check("SI-01", "matchSourceRow 时模板行与记录 1:1 对齐，不追加", () => {
   const aligned = alignToOriginalOrder(
-    [tpl(2, "曾锐"), tpl(3, "张海祥"), tpl(4, "王威")],
-    [rec(2, "曾锐"), rec(3, "张海祥"), rec(4, "王威")],
+    [tpl(2, "甲"), tpl(3, "乙"), tpl(4, "丙")],
+    [rec(2, "甲"), rec(3, "乙"), rec(4, "丙")],
     { matchSourceRow: true }
   );
   assert.strictEqual(aligned.length, 3);
@@ -52,8 +59,8 @@ check("SI-01", "matchSourceRow 时模板行与记录 1:1 对齐，不追加", ()
 
 check("SI-02", "不传 matchSourceRow 时姓名单独不取：全留空再追加（锁住旧 bug 的表现）", () => {
   const aligned = alignToOriginalOrder(
-    [tpl(2, "曾锐"), tpl(3, "张海祥")],
-    [rec(2, "曾锐"), rec(3, "张海祥")]
+    [tpl(2, "甲"), tpl(3, "乙")],
+    [rec(2, "甲"), rec(3, "乙")]
   );
   assert.strictEqual(aligned.length, 4);
   assert.strictEqual(aligned[0], null);
@@ -64,8 +71,8 @@ check("SI-02", "不传 matchSourceRow 时姓名单独不取：全留空再追加
 
 check("SI-03", "源行号对不上的记录不抢别人的行，只追加到末尾", () => {
   const aligned = alignToOriginalOrder(
-    [tpl(2, "曾锐"), tpl(3, "张海祥")],
-    [rec(2, "曾锐"), rec(3, "张海祥"), rec(9, "新人")],
+    [tpl(2, "甲"), tpl(3, "乙")],
+    [rec(2, "甲"), rec(3, "乙"), rec(9, "新人")],
     { matchSourceRow: true }
   );
   assert.strictEqual(aligned.length, 3);
@@ -87,14 +94,71 @@ check("SI-04", "同名两行各取各的行号记录，不串位", () => {
 
 check("SI-05", "模板行在库里没记录时留空，其他行照常对齐", () => {
   const aligned = alignToOriginalOrder(
-    [tpl(2, "曾锐"), tpl(3, "已删"), tpl(4, "王威")],
-    [rec(2, "曾锐"), rec(4, "王威")],
+    [tpl(2, "甲"), tpl(3, "已删"), tpl(4, "丙")],
+    [rec(2, "甲"), rec(4, "丙")],
     { matchSourceRow: true }
   );
   assert.strictEqual(aligned.length, 3);
   assert.strictEqual(aligned[0]?.sourceRowNo, 2);
   assert.strictEqual(aligned[1], null);
   assert.strictEqual(aligned[2]?.sourceRowNo, 4);
+});
+
+check("SI-06", "S1：模板中间有空行时写回仍按原行号，不按序号（2,3,5,6 不写成 2,3,4,5）", () => {
+  const template = [tpl(2, "甲"), tpl(3, "乙"), tpl(5, "丙"), tpl(6, "丁")];
+  const aligned = alignToOriginalOrder(
+    template,
+    [rec(2, "甲"), rec(3, "乙"), rec(5, "丙"), rec(6, "丁")],
+    { matchSourceRow: true }
+  );
+  assert.strictEqual(aligned.length, 4);
+  assert.strictEqual(aligned[2]?.sourceRowNo, 5);
+  assert.deepStrictEqual(resolveWriteTargets(template, aligned.length, 2), [2, 3, 5, 6]);
+});
+
+check("SI-07", "S2：库记录改名后仍按行号直配（甲→甲生），不传 flag 时仍留空", () => {
+  const aligned = alignToOriginalOrder([tpl(2, "甲")], [rec(2, "甲生")], {
+    matchSourceRow: true,
+  });
+  assert.strictEqual(aligned.length, 1);
+  assert.strictEqual(aligned[0]?.sourceRowNo, 2);
+  assert.strictEqual(aligned[0]?.name, "甲生");
+  const withoutFlag = alignToOriginalOrder([tpl(2, "甲")], [rec(2, "甲生")]);
+  assert.strictEqual(withoutFlag.length, 2);
+  assert.strictEqual(withoutFlag[0], null);
+  assert.strictEqual(withoutFlag[1]?.sourceRowNo, 2);
+});
+
+check("SI-08", "S1：系统里新增的条目（sourceRowNo 5001+）追加到最后一行之后", () => {
+  const template = [tpl(2, "甲"), tpl(3, "乙")];
+  const aligned = alignToOriginalOrder(
+    template,
+    [rec(2, "甲"), rec(3, "乙"), rec(5001, "新人")],
+    { matchSourceRow: true }
+  );
+  assert.strictEqual(aligned.length, 3);
+  assert.strictEqual(aligned[2]?.sourceRowNo, 5001);
+  assert.deepStrictEqual(resolveWriteTargets(template, aligned.length, 2), [2, 3, 4]);
+});
+
+check("SI-09", "S2：两条记录共用一个源行号（split 行）时不猜——同名取同名，无同名留空", () => {
+  // 同名桶里有该行号 → 取同名那条，另一条追加到末尾（不进模板行）
+  const named = alignToOriginalOrder(
+    [tpl(2, "甲")],
+    [rec(2, "甲"), rec(2, "乙")],
+    { matchSourceRow: true }
+  );
+  assert.strictEqual(named.length, 2);
+  assert.strictEqual(named[0]?.name, "甲");
+  assert.strictEqual(named[1]?.name, "乙");
+  // 桶里没有该名、行号又不唯一 → 留空，两条都不抢
+  const unnamed = alignToOriginalOrder(
+    [tpl(2, "丙")],
+    [rec(2, "甲"), rec(2, "乙")],
+    { matchSourceRow: true }
+  );
+  assert.strictEqual(unnamed.length, 3);
+  assert.strictEqual(unnamed[0], null);
 });
 
 console.log(`\n${pass} 通过，${fail} 失败`);

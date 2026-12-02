@@ -2464,14 +2464,15 @@ deletedAt: null,
       },
       orderBy: { sourceRowNo: "asc" },
     });
-    // Excel 原表 66 人（表头 1 行 + 数据 66 行）
+    // Excel 原表 67 人（表头 1 行 + 数据 67 行；11.28 版新增 3 人后由 64 → 67。
+    // 2026-12-02 修 S10：旧断言 66 已过期，与库内 67 对不上）
     check(
       "S9-104",
       "社保名单人数与 Excel「社保总名单」一致（导入无遗漏、无重复）",
-      siAll.length === 66 &&
-        new Set(siAll.map((r) => r.sourceRowNo)).size === 66 &&
+      siAll.length === 67 &&
+        new Set(siAll.map((r) => r.sourceRowNo)).size === 67 &&
         siAll.every((r) => r.name.trim().length > 0),
-      `库内 ${siAll.length} 人（Excel 应为 66）；sourceRowNo 唯一=${new Set(siAll.map((r) => r.sourceRowNo)).size === 66}`
+      `库内 ${siAll.length} 人（Excel 应为 67）；sourceRowNo 唯一=${new Set(siAll.map((r) => r.sourceRowNo)).size === 67}`
     );
 
     // 「是否参保」与在职状态解耦：已离职的也必须保留在名单里（不能被过滤掉）
