@@ -276,9 +276,11 @@ export default function EmployeeViewTable({
       case "hireDate":
         return <span className="text-slate-600">{formatDate(r.hireDate) || "—"}</span>;
       case "phone":
-        return <span className="font-mono text-[11.5px] text-slate-600">{r.phone || "—"}</span>;
+        // 2026-12-03 OpenCode 复查：phone / idCardNo 有显式分支，不走默认分支的
+        // maskByField——这里也脱敏一次（幂等），纵深防护才完整。
+        return <span className="font-mono text-[11.5px] text-slate-600">{r.phone ? String(maskByField("phone", r.phone)) : "—"}</span>;
       case "idCardNo":
-        return <span className="font-mono text-[11.5px] text-slate-500">{r.idCardNo || "—"}</span>;
+        return <span className="font-mono text-[11.5px] text-slate-500">{r.idCardNo ? String(maskByField("idCardNo", r.idCardNo)) : "—"}</span>;
       case "status":
         return <StatusBadge status={r.status} />;
       case "resignDate":

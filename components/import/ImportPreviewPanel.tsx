@@ -171,10 +171,14 @@ export default function ImportPreviewPanel() {
         }
         setResult(d);
         setPartial(true);
+        // 2026-12-03 OpenCode 复查：文案用实际结果推导，不硬编码「部分成功」——
+        // 补偿状态可能是 FAILED（累计写入为 0），也可能是收敛失败（行失败为 0）。
+        const written = d.updated + d.created;
+        const statusLabel = written > 0 ? "部分成功" : "失败";
         setMsg({
           tone: "warn",
-          text: `⚠ 未全部成功：成功写入 ${d.updated + d.created} 条，失败 ${d.failed} 条。` +
-            `批次状态已标记为「部分成功」，不会有「假成功」。可点「只重试失败项」继续。`,
+          text: `⚠ 未全部成功：成功写入 ${written} 条，失败 ${d.failed} 条。` +
+            `批次状态已标记为「${statusLabel}」，不会有「假成功」。可点「${d.failures.length > 0 ? "只重试失败项" : "重试完成写入"}」继续。`,
         });
         router.refresh();
         return;

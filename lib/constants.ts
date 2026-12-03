@@ -116,6 +116,8 @@ export const USER_ROLE_LABEL: Record<string, string> = {
 };
 
 // ---------- 敏感字段（需要脱敏 / 权限控制）----------
+// 与 lib/mask.ts 的 SENSITIVE_SET 保持同步：两处都漏了同一个字段，
+// 就会有一条路把明文写进历史表（2026-12-03 OpenCode 复查）。
 export const SENSITIVE_FIELDS = [
   "idCardNo",
   "phone",
@@ -126,6 +128,8 @@ export const SENSITIVE_FIELDS = [
   "socialInsurancePurchased",
   "emergencyPhone1",
   "emergencyPhone2",
+  "workPhone",
+  "householdAddress",
 ] as const;
 
 // ---------- 分页 ----------

@@ -88,6 +88,10 @@ await check("B4-3", "2026-12-03 OpenCode 复查 M2：取消离职时历史记录
     where: { id: victim.id },
     data: { status: "RESIGNED", resignDate: new Date(Date.UTC(2026, 0, 15)), resignReason: "个人原因", resignDateRaw: "2026-01-15" },
   });
+  // 记下当前历史的最大 id，只认本次改状态新写的记录（否则 B4-1/B4-2
+  // 已写的 resignDate 历史会让断言假通过——OpenCode 复查 N3）。
+  const maxBefore = await prisma.employeeHistory.aggregate({ _max: { id: true } });
+  const floorId = maxBefore._max.id ?? 0;
   const r = await changeEmployeeStatus([victim.id], "ACTIVE", "test");
   assert.strictEqual(r.changed, 1);
   const after = await prisma.employee.findUnique({
@@ -98,15 +102,18 @@ await check("B4-3", "2026-12-03 OpenCode 复查 M2：取消离职时历史记录
   assert.strictEqual(after.resignDate, null);
   assert.strictEqual(after.resignReason, null);
   assert.strictEqual(after.resignDateRaw, null);
-  // 历史里应有三项清空记录
+  // 本次改动新写的三条历史：旧值 → null（只认 id 大于 floor 的新记录）
   const hist = await prisma.employeeHistory.findMany({
-    where: { employeeId: victim.id, fieldName: { in: ["resignDate", "resignReason", "resignDateRaw"] } },
-    select: { fieldName: true },
+    where: { employeeId: victim.id, id: { gt: floorId }, fieldName: { in: ["resignDate", "resignReason", "resignDateRaw"] } },
+    select: { fieldName: true, oldValue: true, newValue: true },
   });
-  const fields = new Set(hist.map((h) => h.fieldName));
-  for (const f of ["resignDate", "resignReason", "resignDateRaw"]) {
-    assert.ok(fields.has(f), `历史缺 ${f} 的清空记录`);
-  }
+  const byField = new Map(hist.map((h) => [h.fieldName, h]));
+  assert.strictEqual(byField.get("resignDate")?.oldValue, "2026-01-15");
+  assert.strictEqual(byField.get("resignDate")?.newValue, null);
+  assert.strictEqual(byField.get("resignReason")?.oldValue, "个人原因");
+  assert.strictEqual(byField.get("resignReason")?.newValue, null);
+  assert.strictEqual(byField.get("resignDateRaw")?.oldValue, "2026-01-15");
+  assert.strictEqual(byField.get("resignDateRaw")?.newValue, null);
 });
 
 console.log(`\n${pass} 通过，${fail} 失败`);

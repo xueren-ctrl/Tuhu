@@ -616,15 +616,19 @@ export async function commitPreview(opts: {
     // 收敛失败补偿：员工改动已提交，不能让预览卡在 COMMITTING 且指纹过期。
     // 写回当前指纹（重试的版本基线就对得上）、部分结果、可重试状态。
     // 补偿本身若也失败，预览保持 COMMITTING——此时只能重新生成预览。
+    // 2026-12-03 OpenCode 复查：状态与文案用累计数（base.successCount 含之前
+    // 尝试已写入的），不用本轮数——否则收敛失败的重试再失败时，PARTIAL 会
+    // 退回 FAILED，文案还会说“已写入 0 条”（实际之前已写入）。
+    const cumulativeWritten = base.successCount + result.updated + result.created;
     const compensatedDbVersion = await computeDbVersion();
     const compStatus =
-      result.updated + result.created > 0 ? PREVIEW_STATUS.PARTIAL : PREVIEW_STATUS.FAILED;
+      cumulativeWritten > 0 ? PREVIEW_STATUS.PARTIAL : PREVIEW_STATUS.FAILED;
     await prisma.importPreview.update({
       where: { id: row.id },
       data: {
         status: compStatus,
         committedAt: new Date(),
-        successCount: base.successCount + result.updated + result.created,
+        successCount: cumulativeWritten,
         failedCount: result.failed,
         unchangedCount: base.unchangedCount + result.unchanged,
         resultJson: JSON.stringify(result),
@@ -634,7 +638,7 @@ export async function commitPreview(opts: {
       },
     });
     throw new ConvergenceError(
-      `收敛失败（预览状态/审计未写入）：${(e as Error).message}。已写入 ${result.updated + result.created} 条，批次已标记为「${compStatus === PREVIEW_STATUS.PARTIAL ? "部分成功" : "失败"}」，可用「重试失败项」继续。`,
+      `收敛失败（预览状态/审计未写入）：${(e as Error).message}。累计已写入 ${cumulativeWritten} 条，批次已标记为「${compStatus === PREVIEW_STATUS.PARTIAL ? "部分成功" : "失败"}」，可用「重试失败项」继续。`,
       result
     );
   }
