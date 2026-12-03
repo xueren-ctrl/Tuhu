@@ -57,10 +57,12 @@ export function maskByField(field: string, value: unknown): unknown {
     case "phone":
     case "emergencyPhone1":
     case "emergencyPhone2":
+    case "workPhone":
       return maskPhone(s);
     case "bankAccountNo":
       return maskBankAccount(s);
     case "currentAddress":
+    case "householdAddress":
       return maskAddress(s);
     case "salaryTerms":
     case "firstMonthGuarantee":
@@ -79,6 +81,10 @@ const SENSITIVE_SET = new Set([
   "currentAddress",
   "salaryTerms",
   "firstMonthGuarantee",
+  // 2026-12-03 OpenCode 复查 N1：workPhone / householdAddress 今天不在
+  // listSelect 里，但先放进集合，免得以后哪个列表暴露了它们却忘了脱敏。
+  "workPhone",
+  "householdAddress",
 ]);
 
 /** 对象级脱敏：仅对敏感字段生效 */

@@ -374,10 +374,9 @@ export async function getEmployeeById(id: number, opts?: { mask?: boolean }) {
     },
   });
   if (!r) return null;
-  // 2026-12-03 全功能测试 B3：已软删除的员工按 ID 不应再打开详情——
-  // 返回 null，让接口返回 404、详情/编辑页走 notFound。恢复流程用
-  // restoreEmployee（直接查库），不受影响。
-  if (r.deletedAt) return null;
+  // 注意：这里不因 deletedAt 返回 null——详情页/编辑页需要读到已停用员工
+  // 才能显示「已停用」徽标与「恢复档案」按钮（2026-12-03 OpenCode 复查 M1）。
+  // API 层（GET /api/employees/:id）对已停用员工返回 404，那才是 B3 的修复点。
   const out = {
     ...r,
     storeName: r.store?.name ?? null,
@@ -888,7 +887,7 @@ export async function changeEmployeeStatus(
   for (const id of uniqueIds) {
     const before = await prisma.employee.findUnique({
       where: { id },
-      select: { id: true, status: true, employeeId: true, deletedAt: true, resignDate: true },
+      select: { id: true, status: true, employeeId: true, deletedAt: true, resignDate: true, resignReason: true, resignDateRaw: true },
     });
     if (!before) {
       result.failed.push({ id, error: "员工不存在" });
@@ -910,11 +909,22 @@ export async function changeEmployeeStatus(
       data.resignDate = todayUtc;
       extraChanges.push({ field: "resignDate", oldValue: null, newValue: todayUtc.toISOString().slice(0, 10) });
     }
-    if (!isResigned && before.resignDate) {
+    if (!isResigned) {
+      // 2026-12-03 OpenCode 复查 M2：清空不以 resignDate 为条件——导入行可能
+      // 只有 resignReason/resignDateRaw 而无 resignDate，留着就是脏数据。
+      // 三个字段都要清，并且有值的都要记进历史（审计轨迹与实际改动一致）。
       data.resignDate = null;
       data.resignReason = null;
       data.resignDateRaw = null;
-      extraChanges.push({ field: "resignDate", oldValue: before.resignDate.toISOString().slice(0, 10), newValue: null });
+      if (before.resignDate) {
+        extraChanges.push({ field: "resignDate", oldValue: before.resignDate.toISOString().slice(0, 10), newValue: null });
+      }
+      if (before.resignReason) {
+        extraChanges.push({ field: "resignReason", oldValue: before.resignReason, newValue: null });
+      }
+      if (before.resignDateRaw) {
+        extraChanges.push({ field: "resignDateRaw", oldValue: before.resignDateRaw, newValue: null });
+      }
     }
     try {
       await prisma.$transaction(async (tx) => {

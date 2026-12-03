@@ -358,7 +358,10 @@ export default function EmployeeViewTable({
           if (s === "×" || s === "/") return <span className="text-amber-600">{s}</span>;
           return <span className="text-slate-600">{s}</span>;
         }
-        return <span className="text-slate-600">{String(v)}</span>;
+        // 2026-12-03 OpenCode 复查 N1：默认分支也过脱敏——idCardNo / phone /
+        // currentAddress / 薪资等字段走这里，服务层漏脱敏时表格仍不显示明文。
+        // maskByField 对非敏感字段原样返回，对已脱敏值是幂等的。
+        return <span className="text-slate-600">{String(maskByField(key, v))}</span>;
       }
     }
   };

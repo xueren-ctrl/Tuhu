@@ -574,38 +574,70 @@ export async function commitPreview(opts: {
   // 此前审计写在事务外，一旦它失败，前面已提交的员工改动不会回滚，
   // 预览却已标 SUCCESS，用户看到报错、无法重试，审计里还没有这笔记录——
   // 一次“失败”的导入实际上成功了一大半且无据可查。
-  // 同事务后：审计失败则预览状态也回滚，预览保持 PENDING，可重试；
-  // 审计成功则两者同时落盘。
-  await prisma.$transaction(async (tx) => {
-    await tx.importPreview.update({
+  //
+  // 2026-12-03 OpenCode 复查 S1：只包收敛事务还不够。员工改动是逐人提交的，
+  // 收敛事务失败时预览仍是 COMMITTING（步骤 ③ 已持久化），且 lastCommitDbVersion
+  // 还是旧指纹——重试必 VERSION_CONFLICT，前端也没有重试入口。
+  // 所以收敛失败时必须补偿：另起一个事务把当前指纹、部分结果、可重试状态
+  // （PARTIAL/FAILED）写回，让「重试失败项」能走通；再把部分结果带出来，
+  // API 层用 207 返回，前端据此显示重试按钮。
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.importPreview.update({
+        where: { id: row.id },
+        data: {
+          status: finalStatus,
+          committedAt: new Date(),
+          successCount: base.successCount + result.updated + result.created,
+          failedCount: result.failed,
+          unchangedCount: base.unchangedCount + result.unchanged,
+          resultJson: JSON.stringify(result),
+          summaryJson: JSON.stringify(diff.summary),
+          dbVersion: newDbVersion,
+          lastCommitDbVersion: newDbVersion,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actor: operator,
+          action: "IMPORT_COMMIT",
+          entity: "ImportPreview",
+          entityId: row.id,
+          // 2026-12-01 S1f2 跟进：放行审计布尔标志，与下方 summary 里
+          // “人工放行”后缀取同一条件——只有真放行了错位行才为 true。
+          overrideUsed: opts.allowMisaligned === true && parsed.domainViolations.length > 0,
+          // 2026-11-29 S1f/M2：放行提交必须标出来，否则无法与普通提交区分。
+          summary: `确认导入：修改 ${result.updated} 人、新增 ${result.created} 人、失败 ${result.failed} 人（状态 ${finalStatus}）${opts.allowMisaligned && parsed.domainViolations.length > 0 ? `；人工放行：跳过 ${parsed.domainViolations.length} 行错位行` : ""}`,
+        },
+      });
+    });
+  } catch (e) {
+    // 收敛失败补偿：员工改动已提交，不能让预览卡在 COMMITTING 且指纹过期。
+    // 写回当前指纹（重试的版本基线就对得上）、部分结果、可重试状态。
+    // 补偿本身若也失败，预览保持 COMMITTING——此时只能重新生成预览。
+    const compensatedDbVersion = await computeDbVersion();
+    const compStatus =
+      result.updated + result.created > 0 ? PREVIEW_STATUS.PARTIAL : PREVIEW_STATUS.FAILED;
+    await prisma.importPreview.update({
       where: { id: row.id },
       data: {
-        status: finalStatus,
+        status: compStatus,
         committedAt: new Date(),
         successCount: base.successCount + result.updated + result.created,
         failedCount: result.failed,
         unchangedCount: base.unchangedCount + result.unchanged,
         resultJson: JSON.stringify(result),
         summaryJson: JSON.stringify(diff.summary),
-        dbVersion: newDbVersion,
-        lastCommitDbVersion: newDbVersion,
+        dbVersion: compensatedDbVersion,
+        lastCommitDbVersion: compensatedDbVersion,
       },
     });
-
-    await tx.auditLog.create({
-      data: {
-        actor: operator,
-        action: "IMPORT_COMMIT",
-        entity: "ImportPreview",
-        entityId: row.id,
-        // 2026-12-01 S1f2 跟进：放行审计布尔标志，与下方 summary 里
-        // “人工放行”后缀取同一条件——只有真放行了错位行才为 true。
-        overrideUsed: opts.allowMisaligned === true && parsed.domainViolations.length > 0,
-        // 2026-11-29 S1f/M2：放行提交必须标出来，否则无法与普通提交区分。
-        summary: `确认导入：修改 ${result.updated} 人、新增 ${result.created} 人、失败 ${result.failed} 人（状态 ${finalStatus}）${opts.allowMisaligned && parsed.domainViolations.length > 0 ? `；人工放行：跳过 ${parsed.domainViolations.length} 行错位行` : ""}`,
-      },
-    });
-  });
+    throw new ConvergenceError(
+      `收敛失败（预览状态/审计未写入）：${(e as Error).message}。已写入 ${result.updated + result.created} 条，批次已标记为「${compStatus === PREVIEW_STATUS.PARTIAL ? "部分成功" : "失败"}」，可用「重试失败项」继续。`,
+      result
+    );
+  }
 
   return result;
 }
@@ -641,5 +673,21 @@ export class FileChangedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "FileChangedError";
+  }
+}
+
+/**
+ * 收敛失败专用错误，便于 API 层返回 207（部分结果）而非 400。
+ *
+ * 2026-12-03 全功能测试 B2 跟进（OpenCode 复查 S1）：员工改动已逐人提交，
+ * 收敛事务（预览状态 + 审计）失败时，不能只抛 400——调用方拿不到部分结果，
+ * 前端也就没有重试入口。补偿后把部分结果带出来，API 层用 207 返回。
+ */
+export class ConvergenceError extends Error {
+  readonly result: CommitResult;
+  constructor(message: string, result: CommitResult) {
+    super(message);
+    this.name = "ConvergenceError";
+    this.result = result;
   }
 }

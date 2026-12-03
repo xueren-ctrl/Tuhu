@@ -29,6 +29,12 @@ export async function GET(req: Request, ctx: Ctx) {
     if (!data) {
       return NextResponse.json({ ok: false, error: "员工不存在" }, { status: 404 });
     }
+    // 2026-12-03 全功能测试 B3：已软删除的员工按 ID 不应再通过接口打开详情。
+    // 详情页/编辑页是服务端直读 getEmployeeById，仍可显示「已停用」徽标与
+    // 「恢复档案」按钮（OpenCode 复查 M1）；接口层在这里拦。
+    if ((data as Record<string, unknown>).deletedAt) {
+      return NextResponse.json({ ok: false, error: "员工不存在" }, { status: 404 });
+    }
     return NextResponse.json({ ok: true, data });
   } catch (e) {
     console.error("[GET /api/employees/:id]", (e as Error).message);

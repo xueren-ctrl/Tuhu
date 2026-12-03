@@ -188,6 +188,13 @@ check("M-19", "2026-12-03 全功能测试 B1：maskObject 不传字段列表时�
   }
 });
 
+check("M-20", "2026-12-03 OpenCode 复查 N1：workPhone / householdAddress 也在脱敏集合里", () => {
+  const out = maskObject({ workPhone: "13987654321", householdAddress: "北京市朝阳区某某路 1 号", name: "甲" });
+  assert.strictEqual(out.workPhone, "139****4321");
+  assert.strictEqual(out.householdAddress, "北京市朝阳区***");
+  assert.strictEqual(out.name, "甲");
+});
+
 console.log("─".repeat(70));
 console.log(`✅ 通过 ${pass} / ${pass + fail}${fail ? `   ❌ 失败 ${fail}` : ""}`);
 if (fail > 0) {

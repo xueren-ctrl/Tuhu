@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   VersionConflictError,
   FileChangedError,
+  ConvergenceError,
   commitPreview,
   discardPreview,
   getPreview,
@@ -76,6 +77,15 @@ export async function POST(req: Request, ctx: Ctx) {
     }
     if (e instanceof FileChangedError) {
       return NextResponse.json({ ok: false, error: e.message, code: "FILE_CHANGED" }, { status: 409 });
+    }
+    // 2026-12-03 B2 跟进（OpenCode 复查 S1）：收敛失败时员工改动已提交，
+    // 批次已补偿为可重试状态。返回 207 + 部分结果，让前端显示重试入口，
+    // 而不是 400 无数据（前端会在 400 路径上对 undefined 取 updated 而崩溃）。
+    if (e instanceof ConvergenceError) {
+      return NextResponse.json(
+        { ok: false, error: e.message, code: "CONVERGENCE_FAILED", data: e.result },
+        { status: 207 }
+      );
     }
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status: 400 });
   }

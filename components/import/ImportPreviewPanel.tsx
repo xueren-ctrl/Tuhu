@@ -97,6 +97,10 @@ export default function ImportPreviewPanel() {
   const [preview, setPreview] = useState<PreviewData | null>(null);
   const [msg, setMsg] = useState<{ tone: "ok" | "err" | "warn"; text: string } | null>(null);
   const [result, setResult] = useState<CommitResult | null>(null);
+  // 2026-12-03 B2 跟进：上一次提交是否“未全部成功”（207/失败）。收敛失败时
+  // 行失败可能为 0，但仍需重试（补写审计、完成收敛），所以重试按钮不能只看
+  // failures.length，而要看这个标志。
+  const [partial, setPartial] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function upload() {
@@ -155,9 +159,18 @@ export default function ImportPreviewPanel() {
         return;
       }
       if (r.status === 207 || !j.ok) {
-        // 部分成功：明确展示失败明细，并允许只重试失败项
-        const d = j.data as CommitResult;
+        // 部分成功：明确展示失败明细，并允许只重试失败项。
+        // 2026-12-03 B2 跟进（OpenCode 复查 S1）：400 也可能没有 data
+        // （收敛失败以外的意外错误），直接读 d.updated 会在 undefined 上崩溃。
+        // 无 data 时只显示错误文本，不设 result。
+        const d = j.data as CommitResult | undefined;
+        if (!d) {
+          setMsg({ tone: "err", text: `写入失败：${j.error ?? "未知错误"}。批次未标记成功，请检查后重试或重新生成预览。` });
+          router.refresh();
+          return;
+        }
         setResult(d);
+        setPartial(true);
         setMsg({
           tone: "warn",
           text: `⚠ 未全部成功：成功写入 ${d.updated + d.created} 条，失败 ${d.failed} 条。` +
@@ -169,6 +182,7 @@ export default function ImportPreviewPanel() {
 
       const d = j.data as CommitResult;
       setResult(d);
+      setPartial(false);
       setMsg({
         tone: "ok",
         text: `已写入：修改 ${d.updated} 人、新增 ${d.created} 人、无变化 ${d.unchanged} 人、失败 ${d.failed} 人。所有人员视图与统计已同步。`,
@@ -347,8 +361,9 @@ export default function ImportPreviewPanel() {
             </Card>
           )}
 
-          {result && result.failures.length > 0 && (
-            <Card title={`⑤ 失败明细（${result.failures.length} 条）`}>
+          {result && partial && (
+            <Card title={result.failures.length > 0 ? `⑤ 失败明细（${result.failures.length} 条）` : `⑤ 未全部成功`}>
+              {result.failures.length > 0 ? (
               <div className="max-h-64 overflow-y-auto">
                 <table className="w-full text-[12.5px]">
                   <thead>
@@ -371,9 +386,14 @@ export default function ImportPreviewPanel() {
                   </tbody>
                 </table>
               </div>
+              ) : (
+                <p className="text-[12.5px] text-slate-600">
+                  行数据已全部写入，但收敛（预览状态/审计）未完成。点“重试”可补写收敛，不会重复写入已成功的行。
+                </p>
+              )}
               <div className="mt-3">
                 <Button variant="secondary" disabled={busy} onClick={() => void commit(true)}>
-                  只重试失败项
+                  {result.failures.length > 0 ? "只重试失败项" : "重试完成写入"}
                 </Button>
               </div>
             </Card>
