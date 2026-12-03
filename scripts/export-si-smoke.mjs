@@ -463,6 +463,14 @@ try {
   check("E18", "数据库杨兆健 R1687 不空白（无入职日期无身份证，只剩电话时取未认领的 2015）", () => {
     assert.strictEqual(outDbNames.get(1687), "杨兆健", `数据库第 1687 行应为「杨兆健」，实为「${outDbNames.get(1687) ?? "(空)"}」`);
   });
+  check("E19", "离职表刘超勇 R567 入职日期 = 2020-03-15（用户定：改回复用，跟人工表一样）", () => {
+    assert.strictEqual(cellText(outResignWs, 567, resignNameCol), "刘超勇");
+    assert.strictEqual(cellDate(outResignWs, 567, 3), "2020-03-15");
+  });
+  check("E20", "离职表邹旭敏 R1128 入职日期 = 2023-07-01（用户定：改回复用，跟人工表一样）", () => {
+    assert.strictEqual(cellText(outResignWs, 1128, resignNameCol), "邹旭敏");
+    assert.strictEqual(cellDate(outResignWs, 1128, 3), "2023-07-01");
+  });
 } finally {
   // 先切回仓库根目录再删临时目录：Windows 上删不掉当前工作目录
   try {

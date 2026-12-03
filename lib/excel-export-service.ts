@@ -487,9 +487,17 @@ function alignToOriginalOrder(
      * （江新旺：在职行写技术店长，来自离职那段）。
      */
     onlyStatuses?: string[];
+    /**
+     * 这些名字跳过步骤 ②/③（身份证/电话兜底），取不到就走复用：
+     * 2026-12-03 用户定——离职表里刘超勇、邹旭敏的重复行改回复用，
+     * 跟人工表一样。这两人与魏祖凯结构相同（复制行 + 多段任职），
+     * 没有通用规则能只翻他俩、不动魏祖凯，这是按人名写的例外；
+     * 魏祖凯 R943 保持各分一段。只传给离职表（在职/运营部等不动）。
+     */
+    forceReuseNames?: Set<string>;
   } = {}
 ): (Record<string, unknown> | null)[] {
-  const { append = () => true, reuseExhausted = false, matchSourceRow = false, onIdMismatch, onlyStatuses } = opts;
+  const { append = () => true, reuseExhausted = false, matchSourceRow = false, onIdMismatch, onlyStatuses, forceReuseNames } = opts;
   const byName = new Map<string, Record<string, unknown>[]>();
   for (const r of rows) {
     const k = String(r.name ?? "");
@@ -626,12 +634,15 @@ function alignToOriginalOrder(
     //    2026-12-02：只取本表状态的记录——同身份证只剩一条在职记录时，
     //    离职行取它就是拿错段（袁斯荣 R144）；宁可留空走复用。
     //    2026-12-03：取法见 pickUnique（有入职日期否决式、无入职日期筛后计数）。
-    if (!pick && entId) {
+    //    2026-12-03：forceReuseNames 里的人跳过 ②/③（用户定：刘超勇、邹旭敏
+    //    的重复行改回复用，跟人工表一样），取不到就走复用。
+    const forceReuse = forceReuseNames?.has(ent.name) ?? false;
+    if (!pick && entId && !forceReuse) {
       const idHits = unused.filter((r) => recId(r) === entId && statusOk(r));
       pick = pickUnique(idHits, ent);
     }
-    // ③ 电话相同且唯一、且身份证不冲突（取法同 ②，见 pickUnique）
-    if (!pick && ent.phone) {
+    // ③ 电话相同且唯一、且身份证不冲突（取法同 ②，见 pickUnique；forceReuse 同跳过）
+    if (!pick && ent.phone && !forceReuse) {
       const phoneHits = unused.filter(
         (r) => recPhone(r) === ent.phone && !idConflict(entId, r) && statusOk(r)
       );
@@ -798,6 +809,9 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
       在职: ["ACTIVE"],
       离职: ["RESIGNED"],
     };
+    // 2026-12-03 用户定：离职表里刘超勇、邹旭敏的重复行改回复用（跟人工表一样），
+    // 魏祖凯保持各分一段——按人名写的例外，只传给离职表。
+    const FORCE_REUSE_NAMES = new Set(["刘超勇", "邹旭敏"]);
     const aligned = alignToOriginalOrder(entries, allRows, {
       reuseExhausted: true,
       append: (r) => !r.importBatch && statuses.includes(String(r.status)),
@@ -805,6 +819,7 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
         idMismatch++;
       },
       ...(SHEET_ONLY_STATUSES[sheet] ? { onlyStatuses: SHEET_ONLY_STATUSES[sheet] } : {}),
+      ...(sheet === "离职" ? { forceReuseNames: FORCE_REUSE_NAMES } : {}),
     });
 
     // 写入的物理行号：原有行按原行号回填，追加的新员工接在最后一行之后

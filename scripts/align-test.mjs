@@ -383,6 +383,89 @@ check("SI-16", "2026-12-03 对比复核：杨兆健无入职日期无身份证�
   assert.strictEqual(aligned[2]?.sourceRowNo, 1705);
 });
 
+check("SI-17", "2026-12-03 用户定：刘超勇离职重复行改回复用（forceReuseNames 跳过 ②/③），魏祖凯式分段不动", () => {
+  // 模板 R56/R567 两行一模一样（入职 2020-03-15）；库里两段已离职 + 两条在职 twin。
+  // 不加例外时 R567 经 ② 取 2023-04-01 那段（与魏祖凯同理）；加例外后跳过 ②/③，
+  // 复用 2020-03-15 那段，跟人工表一样。
+  const ent = (row) => ({
+    row,
+    name: "刘超勇",
+    hireDate: "2020-03-15",
+    idCard: "110101199001010000",
+    phone: "13000000000",
+  });
+  const emp = (sourceRowNo, status, hireDate) => ({
+    sourceRowNo,
+    name: "刘超勇",
+    status,
+    hireDate: hireDate ? new Date(hireDate + "T00:00:00.000Z") : null,
+    idCardNo: "110101199001010000",
+    phone: "13000000000",
+    importBatch: true,
+  });
+  const opts = (force) => ({
+    reuseExhausted: true,
+    onlyStatuses: ["RESIGNED"],
+    append: (r) => !r.importBatch && String(r.status) === "RESIGNED",
+    ...(force ? { forceReuseNames: new Set(["刘超勇"]) } : {}),
+  });
+  const rows = [
+    emp(239, "RESIGNED", "2020-03-15"),
+    emp(751, "RESIGNED", "2023-04-01"),
+    emp(64, "ACTIVE", "2024-09-22"),
+    emp(2072, "ACTIVE", "2024-09-22"),
+  ];
+  const distributed = alignToOriginalOrder([ent(56), ent(567)], rows, opts(false));
+  assert.strictEqual(distributed.length, 2);
+  assert.strictEqual(distributed[0]?.sourceRowNo, 239);
+  assert.strictEqual(distributed[1]?.sourceRowNo, 751); // 无例外：各分一段
+  const reused = alignToOriginalOrder([ent(56), ent(567)], rows, opts(true));
+  assert.strictEqual(reused.length, 2);
+  assert.strictEqual(reused[0]?.sourceRowNo, 239);
+  assert.strictEqual(reused[1]?.sourceRowNo, 239); // 有例外：复用第一段
+  assert.strictEqual(reused[1], reused[0]);
+});
+
+check("SI-18", "2026-12-03 用户定：邹旭敏离职重复行改回复用（forceReuseNames 跳过 ②/③）", () => {
+  // 模板 R822/R1128 两行一模一样（入职 2023-07-01）；库里两段已离职 + 一条在职。
+  const ent = (row) => ({
+    row,
+    name: "邹旭敏",
+    hireDate: "2023-07-01",
+    idCard: "430528200508171311",
+    phone: "18512094536",
+  });
+  const emp = (sourceRowNo, status, hireDate) => ({
+    sourceRowNo,
+    name: "邹旭敏",
+    status,
+    hireDate: hireDate ? new Date(hireDate + "T00:00:00.000Z") : null,
+    idCardNo: "430528200508171311",
+    phone: "18512094536",
+    importBatch: true,
+  });
+  const opts = (force) => ({
+    reuseExhausted: true,
+    onlyStatuses: ["RESIGNED"],
+    append: (r) => !r.importBatch && String(r.status) === "RESIGNED",
+    ...(force ? { forceReuseNames: new Set(["邹旭敏"]) } : {}),
+  });
+  const rows = [
+    emp(1006, "RESIGNED", "2023-07-01"),
+    emp(1312, "RESIGNED", "2025-02-25"),
+    emp(1688, "ACTIVE", "2026-03-27"),
+  ];
+  const distributed = alignToOriginalOrder([ent(822), ent(1128)], rows, opts(false));
+  assert.strictEqual(distributed.length, 2);
+  assert.strictEqual(distributed[0]?.sourceRowNo, 1006);
+  assert.strictEqual(distributed[1]?.sourceRowNo, 1312); // 无例外：各分一段
+  const reused = alignToOriginalOrder([ent(822), ent(1128)], rows, opts(true));
+  assert.strictEqual(reused.length, 2);
+  assert.strictEqual(reused[0]?.sourceRowNo, 1006);
+  assert.strictEqual(reused[1]?.sourceRowNo, 1006); // 有例外：复用第一段
+  assert.strictEqual(reused[1], reused[0]);
+});
+
 console.log(`\n${pass} 通过，${fail} 失败`);
 if (fail > 0) {
   console.log(failures.join("\n"));
