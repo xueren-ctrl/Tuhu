@@ -173,10 +173,11 @@ function cellValue(emp: EmployeeLite, source: string, now: Date): string {
       // 2026-11-27 改（用户定）：离职算到离职日，在职算到今天（与导出 __tenure__ 同口径）。
       // 本列只用于在职/南昌3店/运营部表（均为在职员工），此次改动不改变现有显示；
       // 改这里是为统一“在职年限”字段的口径，避免以后混用。
-      return renderTenureCn(emp.hireDate as Date | null, emp.resignDate as Date | null, now);
+      // 2026-12-03 B4：离职且无离职日期的显示 "—"（不继续涨）。
+      return renderTenureCn(emp.hireDate as Date | null, emp.resignDate as Date | null, now, emp.status);
     case COMPUTED.RESIGNED_TENURE:
     case COMPUTED.TENURE_ANY:
-      return renderTenureCn(emp.hireDate as Date | null, emp.resignDate as Date | null, now);
+      return renderTenureCn(emp.hireDate as Date | null, emp.resignDate as Date | null, now, emp.status);
     case COMPUTED.WORK_7DAYS: {
       if (!emp.hireDate) return "";
       const ref = (emp.resignDate as Date | null) ?? now;

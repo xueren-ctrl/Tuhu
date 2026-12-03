@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useRouter } from "next/navigation";
 import { Badge, StatusBadge } from "@/components/ui";
 import { formatDate } from "@/lib/format";
+import { maskByField } from "@/lib/mask";
 import YesNoCell from "@/components/employees/YesNoCell";
 import ControlledFieldCell from "@/components/employees/ControlledFieldCell";
 import type { EmployeeListRow } from "@/lib/employee-service";
@@ -326,7 +327,9 @@ export default function EmployeeViewTable({
           return <span className="font-mono text-[11.5px] text-slate-500">{String(v)}</span>;
         }
         if (key === "bankAccountNo" || key === "emergencyPhone1" || key === "emergencyPhone2") {
-          return <span className="font-mono text-[11.5px] text-slate-600">{String(v)}</span>;
+          // 2026-12-03 全功能测试 B1：数据库全表视图曾明文显示完整卡号与紧急联系电话。
+          // 列表接口已全量脱敏，这里再脱敏一次是纵深防护（maskByField 对已脱敏值是幂等的）。
+          return <span className="font-mono text-[11.5px] text-slate-600">{String(maskByField(key, v))}</span>;
         }
         if (key === "interviewResult") {
           return (

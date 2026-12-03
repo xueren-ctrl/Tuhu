@@ -20,6 +20,7 @@ const {
   getTwoMonthDate,
   hasCompletedTwoMonths,
   computeTenure,
+  renderTenureCn,
 } = await import("../lib/tenure.ts");
 
 let pass = 0;
@@ -149,6 +150,20 @@ check("T-20", "缺入职日：computeTenure 全字段 null / —（无静默错�
 });
 check("T-21", "computeTenure 对非法 hireDate 抛错（不静默）", () => {
   assert.throws(() => computeTenure("2026-02-29", null, new Date()), /非法日期/);
+});
+
+check("T-22", "2026-12-03 全功能测试 B4：离职且无离职日期，在职年限显示 “—” 而不是继续涨", () => {
+  const now = new Date(Date.UTC(2026, 11, 3));
+  assert.strictEqual(renderTenureCn("2020-01-01", null, now, "RESIGNED"), "—");
+  assert.strictEqual(renderTenureCn("2020-01-01", null, now, "OPS_RESIGNED"), "—");
+  // 有离职日期的冻结在离职日，不受影响
+  assert.strictEqual(renderTenureCn("2020-01-01", "2024-06-01", now, "RESIGNED"), "4年5个月");
+});
+check("T-23", "2026-12-03 全功能测试 B4：在职且无离职日期，在职年限照常算（不受 B4 影响）", () => {
+  const now = new Date(Date.UTC(2026, 11, 3));
+  assert.strictEqual(renderTenureCn("2020-01-01", null, now, "ACTIVE"), "6年11个月");
+  // 不传 status 时保持原口径（导出调用不传 status，与人工表一致）
+  assert.strictEqual(renderTenureCn("2020-01-01", null, now), "6年11个月");
 });
 
 console.log("─".repeat(70));

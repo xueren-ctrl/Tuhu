@@ -20,6 +20,7 @@ import assert from "node:assert";
 const { safeRawValue, IssueCollector } = await import(
   "../lib/excel-import/issue.ts"
 );
+const { maskObject } = await import("../lib/mask.ts");
 
 let pass = 0;
 let fail = 0;
@@ -156,6 +157,34 @@ check("M-18", "rawValueIsSafe 时明文原样保留（S1f 的刻意设计）", (
     message: "手机号非合法 11 位",
   });
   assert.strictEqual(c.issues[0].rawValue, "无法适应 已离职");
+});
+
+check("M-19", "2026-12-03 全功能测试 B1：maskObject 不传字段列表时全量脱敏 8 个敏感字段（列表接口用）", () => {
+  const row = {
+    name: "甲",
+    idCardNo: "110101199001011234",
+    phone: "13812345678",
+    emergencyPhone1: "13987654321",
+    emergencyPhone2: "13611112222",
+    bankAccountNo: "6222021234567890123",
+    currentAddress: "北京市朝阳区某某路 1 号",
+    salaryTerms: "底薪 5000 + 提成",
+    firstMonthGuarantee: "保底 6000",
+  };
+  const out = maskObject(row);
+  assert.strictEqual(out.name, "甲");
+  assert.strictEqual(out.idCardNo, "1101**********1234");
+  assert.strictEqual(out.phone, "138****5678");
+  assert.strictEqual(out.emergencyPhone1, "139****4321");
+  assert.strictEqual(out.emergencyPhone2, "136****2222");
+  assert.strictEqual(out.bankAccountNo, "**** **** **** 0123");
+  assert.strictEqual(out.currentAddress, "北京市朝阳区***");
+  assert.strictEqual(out.salaryTerms, "***");
+  assert.strictEqual(out.firstMonthGuarantee, "***");
+  // 完整值一个都不剩
+  for (const leak of ["110101199001011234", "13812345678", "13987654321", "6222021234567890123", "朝阳区某某路"]) {
+    assert.ok(!JSON.stringify(out).includes(leak), `泄露：${leak}`);
+  }
 });
 
 console.log("─".repeat(70));

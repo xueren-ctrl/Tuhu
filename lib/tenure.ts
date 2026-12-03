@@ -233,11 +233,16 @@ export function renderDate(d: Date | null): string {
 export function renderTenureCn(
   hireDate: string | Date | null | undefined,
   resignDate?: string | Date | null | undefined,
-  now: Date = new Date()
+  now: Date = new Date(),
+  // 2026-12-03 全功能测试 B4：离职员工无离职日期时，在职年限无法冻结、
+  // 以今天为参考日会一直涨。传 status 时，离职状态且无离职日期返回 "—"
+  // （未知，不编造日期）。导出调用不传 status，保持与人工表一致的原口径。
+  status?: string | null
 ): string {
   const h = toDate(hireDate, "renderTenureCn(hireDate)");
   if (!h) return "";
   const r = toDate(resignDate, "renderTenureCn(resignDate)");
+  if (!r && status && (status === "RESIGNED" || status === "OPS_RESIGNED")) return "—";
   const ref = r ?? now;
 
   // 统一取「日历日」分量（UTC 零点 Date 用 UTC 分量，否则本地分量）

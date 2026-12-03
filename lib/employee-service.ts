@@ -229,7 +229,8 @@ function shapeListRow(r: RawListRow): EmployeeListRow {
     sourceSheet: r.sourceSheet ?? null,
     importBatch: r.importBatch ?? null,
     // Stage 7.3.9：与 Excel 一致的计算列（实时推算，不写库）
-    tenureCn: renderTenureCn(r.hireDate, r.resignDate),
+    // 2026-12-03 B4：离职且无离职日期的，在职年限显示 "—"（不继续涨）。
+    tenureCn: renderTenureCn(r.hireDate, r.resignDate, new Date(), r.status),
     past7Days: computeTenure(r.hireDate, r.resignDate).past7Days,
     past2Months: computeTenure(r.hireDate, r.resignDate).past2Months,
     createdAt: r.createdAt.toISOString(),
@@ -348,8 +349,10 @@ export async function listEmployees(q: EmployeeQueryInput) {
 
   const data: EmployeeListRow[] = rows
     .map((r) => shapeListRow(r))
-    // 列表默认脱敏（身份证 / 手机），详情页才是完整值
-    .map((r) => maskObject(r, ["idCardNo", "phone"]));
+    // 列表默认全量脱敏（身份证 / 手机 / 紧急联系电话 / 银行卡 / 住址 / 薪资），
+    // 详情页才是完整值。2026-12-03 全功能测试 B1：此前只脱敏身份证/手机，
+    // 卡号、紧急联系电话、住址、薪资全是明文。
+    .map((r) => maskObject(r));
 
   return {
     data,
@@ -371,6 +374,10 @@ export async function getEmployeeById(id: number, opts?: { mask?: boolean }) {
     },
   });
   if (!r) return null;
+  // 2026-12-03 全功能测试 B3：已软删除的员工按 ID 不应再打开详情——
+  // 返回 null，让接口返回 404、详情/编辑页走 notFound。恢复流程用
+  // restoreEmployee（直接查库），不受影响。
+  if (r.deletedAt) return null;
   const out = {
     ...r,
     storeName: r.store?.name ?? null,
@@ -881,7 +888,7 @@ export async function changeEmployeeStatus(
   for (const id of uniqueIds) {
     const before = await prisma.employee.findUnique({
       where: { id },
-      select: { id: true, status: true, employeeId: true, deletedAt: true },
+      select: { id: true, status: true, employeeId: true, deletedAt: true, resignDate: true },
     });
     if (!before) {
       result.failed.push({ id, error: "员工不存在" });
@@ -891,16 +898,37 @@ export async function changeEmployeeStatus(
       result.skipped++;
       continue;
     }
+    // 2026-12-03 全功能测试 B4：状态与离职日期联动（与 updateEmployee 的
+    // “在职则清空离职字段”对称）。改离职且无离职日期时，默认填今天；
+    // 改回非离职状态时，清空离职日期与离职原因。否则离职员工的在职年限
+    // 会以今天为参考日一直涨下去。
+    const isResigned = (RESIGNED_STATUSES as readonly string[]).includes(status);
+    const todayUtc = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()));
+    const data: { status: string; resignDate?: Date | null; resignReason?: string | null; resignDateRaw?: string | null } = { status };
+    const extraChanges: { field: string; oldValue: unknown; newValue: unknown }[] = [];
+    if (isResigned && !before.resignDate) {
+      data.resignDate = todayUtc;
+      extraChanges.push({ field: "resignDate", oldValue: null, newValue: todayUtc.toISOString().slice(0, 10) });
+    }
+    if (!isResigned && before.resignDate) {
+      data.resignDate = null;
+      data.resignReason = null;
+      data.resignDateRaw = null;
+      extraChanges.push({ field: "resignDate", oldValue: before.resignDate.toISOString().slice(0, 10), newValue: null });
+    }
     try {
       await prisma.$transaction(async (tx) => {
-        await tx.employee.update({ where: { id }, data: { status } });
+        await tx.employee.update({ where: { id }, data });
         await recordEmployeeHistory({
           employeeId: id,
           employeeCode: before.employeeId,
           source: "UPDATE",
           operator,
           batchKey,
-          changes: [{ field: "status", oldValue: before.status, newValue: status }],
+          changes: [
+            { field: "status", oldValue: before.status, newValue: status },
+            ...extraChanges,
+          ],
           tx,
         });
         await tx.auditLog.create({

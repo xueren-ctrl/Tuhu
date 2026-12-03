@@ -570,33 +570,41 @@ export async function commitPreview(opts: {
   // lastCommitDbVersion，后者作为下一次重试的版本基线。
   const newDbVersion = await computeDbVersion();
 
-  await prisma.importPreview.update({
-    where: { id: row.id },
-    data: {
-      status: finalStatus,
-      committedAt: new Date(),
-      successCount: base.successCount + result.updated + result.created,
-      failedCount: result.failed,
-      unchangedCount: base.unchangedCount + result.unchanged,
-      resultJson: JSON.stringify(result),
-      summaryJson: JSON.stringify(diff.summary),
-      dbVersion: newDbVersion,
-      lastCommitDbVersion: newDbVersion,
-    },
-  });
+  // 2026-12-03 全功能测试 B2：收敛状态更新与审计写入必须在同一个事务里。
+  // 此前审计写在事务外，一旦它失败，前面已提交的员工改动不会回滚，
+  // 预览却已标 SUCCESS，用户看到报错、无法重试，审计里还没有这笔记录——
+  // 一次“失败”的导入实际上成功了一大半且无据可查。
+  // 同事务后：审计失败则预览状态也回滚，预览保持 PENDING，可重试；
+  // 审计成功则两者同时落盘。
+  await prisma.$transaction(async (tx) => {
+    await tx.importPreview.update({
+      where: { id: row.id },
+      data: {
+        status: finalStatus,
+        committedAt: new Date(),
+        successCount: base.successCount + result.updated + result.created,
+        failedCount: result.failed,
+        unchangedCount: base.unchangedCount + result.unchanged,
+        resultJson: JSON.stringify(result),
+        summaryJson: JSON.stringify(diff.summary),
+        dbVersion: newDbVersion,
+        lastCommitDbVersion: newDbVersion,
+      },
+    });
 
-  await prisma.auditLog.create({
-    data: {
-      actor: operator,
-      action: "IMPORT_COMMIT",
-      entity: "ImportPreview",
-      entityId: row.id,
-      // 2026-12-01 S1f2 跟进：放行审计布尔标志，与下方 summary 里
-      // “人工放行”后缀取同一条件——只有真放行了错位行才为 true。
-      overrideUsed: opts.allowMisaligned === true && parsed.domainViolations.length > 0,
-      // 2026-11-29 S1f/M2：放行提交必须标出来，否则无法与普通提交区分。
-      summary: `确认导入：修改 ${result.updated} 人、新增 ${result.created} 人、失败 ${result.failed} 人（状态 ${finalStatus}）${opts.allowMisaligned && parsed.domainViolations.length > 0 ? `；人工放行：跳过 ${parsed.domainViolations.length} 行错位行` : ""}`,
-    },
+    await tx.auditLog.create({
+      data: {
+        actor: operator,
+        action: "IMPORT_COMMIT",
+        entity: "ImportPreview",
+        entityId: row.id,
+        // 2026-12-01 S1f2 跟进：放行审计布尔标志，与下方 summary 里
+        // “人工放行”后缀取同一条件——只有真放行了错位行才为 true。
+        overrideUsed: opts.allowMisaligned === true && parsed.domainViolations.length > 0,
+        // 2026-11-29 S1f/M2：放行提交必须标出来，否则无法与普通提交区分。
+        summary: `确认导入：修改 ${result.updated} 人、新增 ${result.created} 人、失败 ${result.failed} 人（状态 ${finalStatus}）${opts.allowMisaligned && parsed.domainViolations.length > 0 ? `；人工放行：跳过 ${parsed.domainViolations.length} 行错位行` : ""}`,
+      },
+    });
   });
 
   return result;
