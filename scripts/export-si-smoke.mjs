@@ -357,8 +357,14 @@ try {
   const cellText = (ws, r, c) => {
     const v = ws.getRow(r).getCell(c).value;
     if (v === null || v === undefined) return "";
-    if (typeof v === "object" && "result" in v) return String(v.result ?? "").trim();
     if (v instanceof Date) return v.toISOString().slice(0, 10);
+    if (typeof v === "object") {
+      if ("result" in v) return String(v.result ?? "").trim(); // 公式：取缓存值
+      // 公式无缓存结果（算出来是空，如廖谢锋薪资第 7 列）→ 空；其余对象取文本或按空
+      if (Array.isArray(v.richText)) return v.richText.map((t) => t.text ?? "").join("").trim();
+      if (typeof v.text === "string") return v.text.trim();
+      return "";
+    }
     return String(v).trim();
   };
   const cellDate = (ws, r, c) => {
@@ -442,6 +448,13 @@ try {
   check("E15", "离职表袁斯荣 R144 入职日期 = 2020-07-02（不配到在职那条，不留空）", () => {
     assert.strictEqual(cellText(outResignWs, 144, resignNameCol), "袁斯荣");
     assert.strictEqual(cellDate(outResignWs, 144, 3), "2020-07-02");
+  });
+  check("E16", "薪资表第 7 列「备注」：镜像空白时写空，不回退到库备注（银行卡号/地址）", () => {
+    const rows = rowsByName(tplSalaryWs, SALARY_NAME_COL, salaryStart, "廖谢锋");
+    assert.strictEqual(rows.length, 1, `模板薪资表里廖谢锋应有 1 行，实有 ${rows.length} 行`);
+    const r = rows[0];
+    assert.strictEqual(cellText(tplSalaryWs, r, 7), "", `模板薪资表廖谢锋第 7 列应为空，实为「${cellText(tplSalaryWs, r, 7)}」`);
+    assert.strictEqual(cellText(outSalaryWs, r, 7), "", `导出第 7 列应为空（镜像空白），实为「${cellText(outSalaryWs, r, 7)}」`);
   });
 } finally {
   // 先切回仓库根目录再删临时目录：Windows 上删不掉当前工作目录

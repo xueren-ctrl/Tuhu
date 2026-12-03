@@ -270,6 +270,45 @@ check("SI-13", "读原表：身份证/电话互换行，身份证取电话列的
   assert.strictEqual(entries[0].hireDate, "2020-07-02");
 });
 
+check("SI-14", "2026-12-03 对比复核：葛伊明两行重复 + 一行认领后一段，步骤②不许偷认领的段", () => {
+  // 模板 R57/R119 两行一模一样（入职 2020-05-10，互换行）；R1403 认领 2026-03-05 那段。
+  // 库里 2020-05-10 已离职、2021-08-26 在职、2026-03-05 已离职。
+  // 无 guard 时 R119 经 ② 取走 2026-03-05 那段，R1403 整行空白。
+  const ent = (row, hireDate) => ({
+    row,
+    name: "葛伊明",
+    hireDate,
+    idCard: "36240119950111443X",
+    phone: hireDate === "2020-05-10" ? "18038269642" : "13479684828",
+  });
+  const emp = (sourceRowNo, status, hireDate) => ({
+    sourceRowNo,
+    name: "葛伊明",
+    status,
+    hireDate: hireDate ? new Date(hireDate + "T00:00:00.000Z") : null,
+    idCardNo: "36240119950111443X",
+    phone: hireDate === "2020-05-10" ? "18038269642" : "13479684828",
+  });
+  const aligned = alignToOriginalOrder(
+    [ent(57, "2020-05-10"), ent(119, "2020-05-10"), ent(1403, "2026-03-05")],
+    [
+      emp(240, "RESIGNED", "2020-05-10"),
+      emp(302, "ACTIVE", "2021-08-26"),
+      emp(1586, "RESIGNED", "2026-03-05"),
+    ],
+    {
+      reuseExhausted: true,
+      onlyStatuses: ["RESIGNED"],
+      append: (r) => String(r.status) === "RESIGNED",
+    }
+  );
+  assert.strictEqual(aligned.length, 3);
+  assert.strictEqual(aligned[0]?.sourceRowNo, 240);
+  assert.strictEqual(aligned[1]?.sourceRowNo, 240); // 复用第一段，不偷 R1403 的段
+  assert.strictEqual(aligned[1], aligned[0]);
+  assert.strictEqual(aligned[2]?.sourceRowNo, 1586); // R1403 认领的段各回各行
+});
+
 console.log(`\n${pass} 通过，${fail} 失败`);
 if (fail > 0) {
   console.log(failures.join("\n"));

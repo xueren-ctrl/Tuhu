@@ -517,6 +517,27 @@ function alignToOriginalOrder(
     !onlyStatuses || onlyStatuses.includes(String(r.status));
   /** 模板里出现过的所有姓名（M1：⓪b 命中记录的名字若仍在模板里，行号不可信） */
   const templateNames = new Set(originalEntries.map((e) => e.name));
+  /**
+   * 步骤 ②/③ 不许偷的段：某条记录的「姓名|入职日期」若被模板里另一行认领，
+   * 它就是那一行的段，弱匹配（身份证/电话）不许取走——
+   * 2026-12-02 对比复核：葛伊明 R119 经 ② 取走 2026-03-05 那段，
+   * R1403（入职 2026-03-05）因此整行空白；只看入职日期非空的记录
+   * （无入职日期的记录没有“段”可认领）。无认领行的多余段不在此限
+   * （与魏祖凯同理：R943 经 ② 取剩下那段，2023-12-24 无行认领）。
+   */
+  const claimedKeys = new Map<string, number>();
+  for (const e of originalEntries) {
+    const k = `${e.name}|${e.hireDate ?? ""}`;
+    claimedKeys.set(k, (claimedKeys.get(k) ?? 0) + 1);
+  }
+  const claimedByOther = (r: Record<string, unknown>, ent: { name: string; hireDate?: string }): boolean => {
+    const hireIso = toHireIso(r.hireDate);
+    if (!hireIso) return false;
+    const k = `${String(r.name ?? "")}|${hireIso}`;
+    const n = claimedKeys.get(k) ?? 0;
+    const selfClaims = `${ent.name}|${ent.hireDate ?? ""}` === k ? 1 : 0;
+    return n - selfClaims > 0;
+  };
   /** sourceRowNo → 全部记录（索引，只为提速：旧代码每次都全库 filter，O(n·m)；语义不变） */
   const byRow = new Map<number, Record<string, unknown>[]>();
   for (const r of rows) {
@@ -581,14 +602,16 @@ function alignToOriginalOrder(
     //    （模板入职日期错/缺时，身份证唯一仍能定位到人。）
     //    2026-12-02：只取本表状态的记录——同身份证只剩一条在职记录时，
     //    离职行取它就是拿错段（袁斯荣 R144）；宁可留空走复用。
+    //    2026-12-03：不取被另一行认领的段（claimedByOther，葛伊明 R119/R1403）。
     if (!pick && entId) {
-      const idHits = unused.filter((r) => recId(r) === entId && statusOk(r));
+      const idHits = unused.filter((r) => recId(r) === entId && statusOk(r) && !claimedByOther(r, ent));
       if (idHits.length === 1) pick = idHits[0];
     }
     // ③ 电话相同且唯一、且身份证不冲突
+    //    2026-12-03：同 ②，不取被另一行认领的段。
     if (!pick && ent.phone) {
       const phoneHits = unused.filter(
-        (r) => recPhone(r) === ent.phone && !idConflict(entId, r) && statusOk(r)
+        (r) => recPhone(r) === ent.phone && !idConflict(entId, r) && statusOk(r) && !claimedByOther(r, ent)
       );
       if (phoneHits.length === 1) pick = phoneHits[0];
     }
@@ -1038,7 +1061,8 @@ async function writeRecruitAndSalarySheets(
 
   /**
    * 镜像优先的列（2026-12-02 对比）：档案字段与镜像列不是同一个概念，
-   * 镜像才是权威，镜像有值时直接用镜像，不用档案值。
+   * 镜像才是权威，镜像的值（哪怕是空）直接用，不用档案值、不回退
+   * （2026-12-03 复核：镜像空白时回退到库备注会写出银行卡号/地址）。
    *  薪资表第 7 列「备注」：薪资条款只存在于薪资表镜像里；库里的 salaryTerms
    *  字段被旧导入错填了地址，档案算出的 __salaryNote__ 是地址，不是薪资条款。
    *  招聘表第 4 列「职位」：面试时的职位；档案里的 jobGradeRaw 是当前工种
@@ -1117,9 +1141,11 @@ async function writeRecruitAndSalarySheets(
           if (!field) continue;
           const rawMirror = String(cells[c - 1] ?? "").trim();
           const mirrorOk = rawMirror !== "" && rawMirror !== NOT_FOUND;
-          // 镜像优先列：镜像有值时直接用镜像（档案字段与镜像列不是同一概念）。
-          if (MIRROR_WINS[sp.sheet]?.has(c) && mirrorOk) {
-            v = rawMirror;
+          // 镜像优先列：镜像是唯一权威（档案字段是另一个概念），镜像为空也写空，
+          // 不回退到档案值——2026-12-02 对比复核：薪资第 7 列 7 行镜像空白时
+          // 回退到库备注（银行卡号/地址），人工表是空的。NOT_FOUND 同样按空处理。
+          if (MIRROR_WINS[sp.sheet]?.has(c)) {
+            v = rawMirror === NOT_FOUND ? "" : rawMirror;
           } else {
             v = vals[field] ?? "";
             // 证件列：库里 "0" 表示无证件，人工表留空；"0" 按空处理，
