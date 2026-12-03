@@ -309,6 +309,80 @@ check("SI-14", "2026-12-03 对比复核：葛伊明两行重复 + 一行认领�
   assert.strictEqual(aligned[2]?.sourceRowNo, 1586); // R1403 认领的段各回各行
 });
 
+check("SI-15", "2026-12-03 对比复核：陈岩松两行重复 + 两行各认领一段，步骤②多条候选剩 1 条未认领也不取", () => {
+  // 模板 R606/R810 两行一模一样（入职 2023-04-09）；R1132 认领 2025-04-30，R1393 认领 2026-04-14。
+  // 库里四段已离职同身份证。筛后计数会让 R810 取走无认领的 2024-02-29 那段（错）；
+  // 有入职日期的行用否决式：候选 3 条不唯一 → 走复用。
+  const ent = (row, hireDate, phone) => ({
+    row,
+    name: "陈岩松",
+    hireDate,
+    idCard: "420222200603249459",
+    phone,
+  });
+  const emp = (sourceRowNo, hireDate, phone) => ({
+    sourceRowNo,
+    name: "陈岩松",
+    status: "RESIGNED",
+    hireDate: hireDate ? new Date(hireDate + "T00:00:00.000Z") : null,
+    idCardNo: "420222200603249459",
+    phone,
+  });
+  const aligned = alignToOriginalOrder(
+    [
+      ent(606, "2023-04-09", "15671754791"),
+      ent(810, "2023-04-09", "15671754791"),
+      ent(1132, "2025-04-30", "18666481663"),
+      ent(1393, "2026-04-14", "18666481663"),
+    ],
+    [
+      emp(790, "2023-04-09", "15671754791"),
+      emp(994, "2024-02-29", "18666481663"),
+      emp(1316, "2025-04-30", "18666481663"),
+      emp(1576, "2026-04-14", "18666481663"),
+    ],
+    {
+      reuseExhausted: true,
+      onlyStatuses: ["RESIGNED"],
+      append: (r) => String(r.status) === "RESIGNED",
+    }
+  );
+  assert.strictEqual(aligned.length, 5); // 无认领的 2024-02-29 那段追加到表后，不丢
+  assert.strictEqual(aligned[0]?.sourceRowNo, 790);
+  assert.strictEqual(aligned[1]?.sourceRowNo, 790); // 复用第一段，不取 2024-02-29
+  assert.strictEqual(aligned[1], aligned[0]);
+  assert.strictEqual(aligned[2]?.sourceRowNo, 1316);
+  assert.strictEqual(aligned[3]?.sourceRowNo, 1576);
+  assert.strictEqual(aligned[4]?.sourceRowNo, 994); // 追加的正是 2024-02-29 那段
+});
+
+check("SI-16", "2026-12-03 对比复核：杨兆健无入职日期无身份证只剩电话，筛掉认领的取剩下那条", () => {
+  // 数据库 R1687 无入职日期、无身份证、只有电话；R532 认领 2022-06-25，R1706 认领 2026-04-08。
+  // 候选 2015（无入职日期）与 1657（2026-04-08，被 R1706 认领）电话相同。
+  // 无入职日期的行 ②/③ 是主匹配：筛掉认领的再数唯一，取 2015。
+  const aligned = alignToOriginalOrder(
+    [
+      { row: 532, name: "杨兆健", hireDate: "2022-06-25", idCard: "441523200210155512", phone: "13719558671" },
+      { row: 1687, name: "杨兆健", hireDate: "", idCard: "", phone: "13719558671" },
+      { row: 1706, name: "杨兆健", hireDate: "2026-04-08", idCard: "441523200210155512", phone: "13719558671" },
+    ],
+    [
+      { sourceRowNo: 532, name: "杨兆健", status: "RESIGNED", hireDate: new Date("2022-06-25T00:00:00.000Z"), idCardNo: "441523200210155512", phone: "13719558671", importBatch: true },
+      { sourceRowNo: 1686, name: "杨兆健", status: "ACTIVE", hireDate: null, idCardNo: null, phone: "13719558671", importBatch: true },
+      { sourceRowNo: 1705, name: "杨兆健", status: "ACTIVE", hireDate: new Date("2026-04-08T00:00:00.000Z"), idCardNo: "441523200210155512", phone: "13719558671", importBatch: true },
+    ],
+    {
+      reuseExhausted: true,
+      matchSourceRow: true,
+      append: (r) => !r.importBatch,
+    }
+  );
+  assert.strictEqual(aligned.length, 3);
+  assert.strictEqual(aligned[0]?.sourceRowNo, 532);
+  assert.strictEqual(aligned[1]?.sourceRowNo, 1686);
+  assert.strictEqual(aligned[2]?.sourceRowNo, 1705);
+});
+
 console.log(`\n${pass} 通过，${fail} 失败`);
 if (fail > 0) {
   console.log(failures.join("\n"));

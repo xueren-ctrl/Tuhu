@@ -524,6 +524,8 @@ function alignToOriginalOrder(
    * R1403（入职 2026-03-05）因此整行空白；只看入职日期非空的记录
    * （无入职日期的记录没有“段”可认领）。无认领行的多余段不在此限
    * （与魏祖凯同理：R943 经 ② 取剩下那段，2023-12-24 无行认领）。
+   * 2026-12-03：guard 的用法分两段（见 pickUnique）——有入职日期的行
+   * 用否决式（陈岩松 R810），无入职日期的行用筛后计数（杨兆健 R1687）。
    */
   const claimedKeys = new Map<string, number>();
   for (const e of originalEntries) {
@@ -537,6 +539,27 @@ function alignToOriginalOrder(
     const n = claimedKeys.get(k) ?? 0;
     const selfClaims = `${ent.name}|${ent.hireDate ?? ""}` === k ? 1 : 0;
     return n - selfClaims > 0;
+  };
+  /**
+   * 步骤 ②/③ 从候选里取唯一一条（2026-12-03 两段式）：
+   *  · 本行有入职日期 → ②/③ 是 ① 的兜底：唯一性按未过滤的池子数，
+   *    恰好 1 条且未被另一行认领才取（否决式）。多条时不取、走复用——
+   *    陈岩松 R810：3 条候选剩 1 条未认领也不能取（那是另一段）。
+   *  · 本行无入职日期 → ① 跑不了，②/③ 就是主匹配：被认领的记录不算
+   *    竞争者，筛掉再数唯一——杨兆健 R1687（无入职日期、无身份证、
+   *    只剩电话）：筛掉被 R1706 认领的 1657，取 2015。
+   */
+  const pickUnique = (
+    cands: Record<string, unknown>[],
+    ent: { name: string; hireDate?: string }
+  ): Record<string, unknown> | undefined => {
+    if (ent.hireDate) {
+      if (cands.length === 1 && !claimedByOther(cands[0], ent)) return cands[0];
+      return undefined;
+    }
+    const unclaimed = cands.filter((r) => !claimedByOther(r, ent));
+    if (unclaimed.length === 1) return unclaimed[0];
+    return undefined;
   };
   /** sourceRowNo → 全部记录（索引，只为提速：旧代码每次都全库 filter，O(n·m)；语义不变） */
   const byRow = new Map<number, Record<string, unknown>[]>();
@@ -602,18 +625,17 @@ function alignToOriginalOrder(
     //    （模板入职日期错/缺时，身份证唯一仍能定位到人。）
     //    2026-12-02：只取本表状态的记录——同身份证只剩一条在职记录时，
     //    离职行取它就是拿错段（袁斯荣 R144）；宁可留空走复用。
-    //    2026-12-03：不取被另一行认领的段（claimedByOther，葛伊明 R119/R1403）。
+    //    2026-12-03：取法见 pickUnique（有入职日期否决式、无入职日期筛后计数）。
     if (!pick && entId) {
-      const idHits = unused.filter((r) => recId(r) === entId && statusOk(r) && !claimedByOther(r, ent));
-      if (idHits.length === 1) pick = idHits[0];
+      const idHits = unused.filter((r) => recId(r) === entId && statusOk(r));
+      pick = pickUnique(idHits, ent);
     }
-    // ③ 电话相同且唯一、且身份证不冲突
-    //    2026-12-03：同 ②，不取被另一行认领的段。
+    // ③ 电话相同且唯一、且身份证不冲突（取法同 ②，见 pickUnique）
     if (!pick && ent.phone) {
       const phoneHits = unused.filter(
-        (r) => recPhone(r) === ent.phone && !idConflict(entId, r) && statusOk(r) && !claimedByOther(r, ent)
+        (r) => recPhone(r) === ent.phone && !idConflict(entId, r) && statusOk(r)
       );
-      if (phoneHits.length === 1) pick = phoneHits[0];
+      pick = pickUnique(phoneHits, ent);
     }
     // ④ 姓名单独：不取，留空。
     //    用户定：一条记录的身份是「人名+入职日期」，姓名单独不是身份；

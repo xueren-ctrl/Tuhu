@@ -456,6 +456,13 @@ try {
     assert.strictEqual(cellText(tplSalaryWs, r, 7), "", `模板薪资表廖谢锋第 7 列应为空，实为「${cellText(tplSalaryWs, r, 7)}」`);
     assert.strictEqual(cellText(outSalaryWs, r, 7), "", `导出第 7 列应为空（镜像空白），实为「${cellText(outSalaryWs, r, 7)}」`);
   });
+  check("E17", "离职表陈岩松 R810 入职日期 = 2023-04-09（复用第一段，不取无认领的 2024-02-29）", () => {
+    assert.strictEqual(cellText(outResignWs, 810, resignNameCol), "陈岩松");
+    assert.strictEqual(cellDate(outResignWs, 810, 3), "2023-04-09");
+  });
+  check("E18", "数据库杨兆健 R1687 不空白（无入职日期无身份证，只剩电话时取未认领的 2015）", () => {
+    assert.strictEqual(outDbNames.get(1687), "杨兆健", `数据库第 1687 行应为「杨兆健」，实为「${outDbNames.get(1687) ?? "(空)"}」`);
+  });
 } finally {
   // 先切回仓库根目录再删临时目录：Windows 上删不掉当前工作目录
   try {
