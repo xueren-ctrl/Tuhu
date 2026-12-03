@@ -20,7 +20,8 @@ import assert from "node:assert";
 const { safeRawValue, IssueCollector } = await import(
   "../lib/excel-import/issue.ts"
 );
-const { maskObject } = await import("../lib/mask.ts");
+const { maskObject, SENSITIVE_SET } = await import("../lib/mask.ts");
+const { SENSITIVE_FIELDS } = await import("../lib/constants.ts");
 
 let pass = 0;
 let fail = 0;
@@ -193,6 +194,13 @@ check("M-20", "2026-12-03 OpenCode 复查 N1：workPhone / householdAddress 也�
   assert.strictEqual(out.workPhone, "139****4321");
   assert.strictEqual(out.householdAddress, "北京市朝阳区***");
   assert.strictEqual(out.name, "甲");
+});
+
+check("M-21", "2026-12-03 OpenCode 复查 R4：constants.SENSITIVE_FIELDS 全部在 mask.SENSITIVE_SET 里，两边不再漂移", () => {
+  const missing = [...SENSITIVE_FIELDS].filter((f) => !SENSITIVE_SET.has(f));
+  assert.deepStrictEqual(missing, [], `constants 有、mask 没有：${missing.join(", ")}`);
+  const extra = [...SENSITIVE_SET].filter((f) => !SENSITIVE_FIELDS.includes(f));
+  assert.deepStrictEqual(extra, [], `mask 有、constants 没有：${extra.join(", ")}`);
 });
 
 console.log("─".repeat(70));

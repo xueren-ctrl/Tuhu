@@ -63,6 +63,9 @@ interface CommitResult {
   failed: number;
   attempted: number;
   failures: FailureItem[];
+  // 2026-12-03 OpenCode 复查 R1：累计已写入条数（服务端算好）；重试时前端
+  // 用它，不用本轮 updated + created，否则会把 PARTIAL 显示成失败/0 条。
+  cumulativeWritten?: number;
 }
 
 interface PreviewData {
@@ -173,7 +176,10 @@ export default function ImportPreviewPanel() {
         setPartial(true);
         // 2026-12-03 OpenCode 复查：文案用实际结果推导，不硬编码「部分成功」——
         // 补偿状态可能是 FAILED（累计写入为 0），也可能是收敛失败（行失败为 0）。
-        const written = d.updated + d.created;
+        // 2026-12-03 OpenCode 复查 R1：写入条数必须用累计数（cumulativeWritten），
+        // 不能用本轮 d.updated + d.created——重试又失败时本轮为 0，但服务端
+        // 已按累计数标为 PARTIAL，用本轮数会显示「失败 / 已写入 0 条」，口径矛盾。
+        const written = d.cumulativeWritten ?? d.updated + d.created;
         const statusLabel = written > 0 ? "部分成功" : "失败";
         setMsg({
           tone: "warn",

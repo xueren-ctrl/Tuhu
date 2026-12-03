@@ -64,9 +64,12 @@ export async function POST(req: Request, ctx: Ctx) {
     const data = await commitPreview({ id, operator: await operatorFromRequest(req), retry, allowMisaligned });
 
     // 有失败项：用 207 明确告诉调用方「不是全部成功」，避免前端误判为成功
+    // 2026-12-03 OpenCode 复查 R2：文案用累计已写入数，不用本轮数——
+    // 重试时本轮可能为 0，但之前尝试已写入，报 0 条会误导。
     if (data.failed > 0) {
+      const written = data.cumulativeWritten ?? data.updated + data.created;
       return NextResponse.json(
-        { ok: false, error: `部分成功：成功 ${data.updated + data.created} 条，失败 ${data.failed} 条`, data },
+        { ok: false, error: `部分成功：成功 ${written} 条，失败 ${data.failed} 条`, data },
         { status: 207 }
       );
     }

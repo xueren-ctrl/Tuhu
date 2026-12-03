@@ -162,6 +162,8 @@ export interface CommitResult {
   failures: FailureItem[];
   /** 是否因版本冲突被拒绝 */
   versionConflict?: boolean;
+  /** 累计已写入条数（含之前尝试已写入的；重试时前端/路由用它，不用本轮数） */
+  cumulativeWritten?: number;
 }
 
 type PreviewRow = {
@@ -559,10 +561,16 @@ export async function commitPreview(opts: {
   const base = isRetry
     ? { successCount: row.successCount, unchangedCount: row.unchangedCount }
     : { successCount: 0, unchangedCount: diff.summary.unchanged };
+  // 2026-12-03 OpenCode 复查 R2：状态必须用累计数判断，不能用本轮数——
+  // 第一次写了 N 条（PARTIAL），重试时失败项又全失败，本轮数为 0，
+  // 用本轮数会把 PARTIAL 退回 FAILED。累计数提到这里，收敛事务与
+  // 补偿分支共用同一口径。
+  const cumulativeWritten = base.successCount + result.updated + result.created;
+  result.cumulativeWritten = cumulativeWritten;
   const finalStatus =
     result.failed === 0
       ? PREVIEW_STATUS.SUCCESS
-      : result.updated + result.created > 0
+      : cumulativeWritten > 0
         ? PREVIEW_STATUS.PARTIAL
         : PREVIEW_STATUS.FAILED;
 
@@ -608,7 +616,7 @@ export async function commitPreview(opts: {
           // “人工放行”后缀取同一条件——只有真放行了错位行才为 true。
           overrideUsed: opts.allowMisaligned === true && parsed.domainViolations.length > 0,
           // 2026-11-29 S1f/M2：放行提交必须标出来，否则无法与普通提交区分。
-          summary: `确认导入：修改 ${result.updated} 人、新增 ${result.created} 人、失败 ${result.failed} 人（状态 ${finalStatus}）${opts.allowMisaligned && parsed.domainViolations.length > 0 ? `；人工放行：跳过 ${parsed.domainViolations.length} 行错位行` : ""}`,
+          summary: `确认导入：修改 ${result.updated} 人、新增 ${result.created} 人、失败 ${result.failed} 人（累计已写入 ${cumulativeWritten} 条，状态 ${finalStatus}）${opts.allowMisaligned && parsed.domainViolations.length > 0 ? `；人工放行：跳过 ${parsed.domainViolations.length} 行错位行` : ""}`,
         },
       });
     });
@@ -619,7 +627,7 @@ export async function commitPreview(opts: {
     // 2026-12-03 OpenCode 复查：状态与文案用累计数（base.successCount 含之前
     // 尝试已写入的），不用本轮数——否则收敛失败的重试再失败时，PARTIAL 会
     // 退回 FAILED，文案还会说“已写入 0 条”（实际之前已写入）。
-    const cumulativeWritten = base.successCount + result.updated + result.created;
+    // cumulativeWritten 已在上方（R2）统一算出，这里直接复用。
     const compensatedDbVersion = await computeDbVersion();
     const compStatus =
       cumulativeWritten > 0 ? PREVIEW_STATUS.PARTIAL : PREVIEW_STATUS.FAILED;
@@ -638,7 +646,9 @@ export async function commitPreview(opts: {
       },
     });
     throw new ConvergenceError(
-      `收敛失败（预览状态/审计未写入）：${(e as Error).message}。累计已写入 ${cumulativeWritten} 条，批次已标记为「${compStatus === PREVIEW_STATUS.PARTIAL ? "部分成功" : "失败"}」，可用「重试失败项」继续。`,
+      // 2026-12-03 OpenCode 复查 R5：失败项为空（收敛失败）时不说「重试失败项」，
+      // 前端按钮在这种情况下显示「重试完成写入」，文案与按钮同口径。
+      `收敛失败（预览状态/审计未写入）：${(e as Error).message}。累计已写入 ${cumulativeWritten} 条，批次已标记为「${compStatus === PREVIEW_STATUS.PARTIAL ? "部分成功" : "失败"}」，可用「${result.failures.length > 0 ? "重试失败项" : "重试完成写入"}」继续。`,
       result
     );
   }

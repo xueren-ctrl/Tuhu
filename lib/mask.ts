@@ -72,7 +72,10 @@ export function maskByField(field: string, value: unknown): unknown {
   }
 }
 
-const SENSITIVE_SET = new Set([
+// 2026-12-03 OpenCode 复查 R4：与 lib/constants.ts 的 SENSITIVE_FIELDS 保持
+// 严格一致——socialInsurancePurchased 只在 constants 一边时，两边会漂移。
+// maskByField 对它走 default 原样返回（是/否文本），行为不变。
+export const SENSITIVE_SET = new Set([
   "idCardNo",
   "phone",
   "emergencyPhone1",
@@ -85,6 +88,7 @@ const SENSITIVE_SET = new Set([
   // listSelect 里，但先放进集合，免得以后哪个列表暴露了它们却忘了脱敏。
   "workPhone",
   "householdAddress",
+  "socialInsurancePurchased",
 ]);
 
 /** 对象级脱敏：仅对敏感字段生效 */
