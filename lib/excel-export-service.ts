@@ -636,13 +636,17 @@ function alignToOriginalOrder(
     //    2026-12-03：取法见 pickUnique（有入职日期否决式、无入职日期筛后计数）。
     //    2026-12-03：forceReuseNames 里的人跳过 ②/③（用户定：刘超勇、邹旭敏
     //    的重复行改回复用，跟人工表一样），取不到就走复用。
+    //    2026-12-03 OpenCode 复查 b69197a（SEVERE）：只有本行已有复用种子时
+    //    才跳过 ②/③；没有种子时放行 ②/③，让本行取到记录并成为种子——
+    //    否则 ① 取不到的行（如入职日期空白）永远留空，比修前更差。
     const forceReuse = forceReuseNames?.has(ent.name) ?? false;
-    if (!pick && entId && !forceReuse) {
+    const reuseSeeded = forceReuse && pickedByKey.has(entryKey(ent));
+    if (!pick && entId && !(forceReuse && reuseSeeded)) {
       const idHits = unused.filter((r) => recId(r) === entId && statusOk(r));
       pick = pickUnique(idHits, ent);
     }
     // ③ 电话相同且唯一、且身份证不冲突（取法同 ②，见 pickUnique；forceReuse 同跳过）
-    if (!pick && ent.phone && !forceReuse) {
+    if (!pick && ent.phone && !(forceReuse && reuseSeeded)) {
       const phoneHits = unused.filter(
         (r) => recPhone(r) === ent.phone && !idConflict(entId, r) && statusOk(r)
       );

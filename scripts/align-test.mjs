@@ -466,6 +466,40 @@ check("SI-18", "2026-12-03 用户定：邹旭敏离职重复行改回复用（fo
   assert.strictEqual(reused[1], reused[0]);
 });
 
+check("SI-19", "2026-12-03 OpenCode 复查 b69197a SEVERE：forceReuseNames 的人入职日期空白时，没有种子不能跳过 ②/③——首行经 ② 取到并成种子，重复行复用", () => {
+  // 模板两行都没有入职日期（① 跑不了）；库里只有 1 条同身份证已离职记录。
+  // 修前：两行都跳过 ②/③、无种子可复用 → 全空。修后：首行经 ② 取到并成种子，
+  // 重复行复用同一条。
+  const ent = (row) => ({
+    row,
+    name: "甲",
+    hireDate: "",
+    idCard: "110000200001010001",
+    phone: "13812345678",
+  });
+  const emp = (sourceRowNo, status) => ({
+    sourceRowNo,
+    name: "甲",
+    status,
+    hireDate: null,
+    idCardNo: "110000200001010001",
+    phone: "13812345678",
+    importBatch: true,
+  });
+  const opts = {
+    reuseExhausted: true,
+    onlyStatuses: ["RESIGNED"],
+    append: (r) => !r.importBatch && String(r.status) === "RESIGNED",
+    forceReuseNames: new Set(["甲"]),
+  };
+  const rows = [emp(100, "RESIGNED")];
+  const aligned = alignToOriginalOrder([ent(10), ent(20)], rows, opts);
+  assert.strictEqual(aligned.length, 2);
+  assert.strictEqual(aligned[0]?.sourceRowNo, 100);
+  assert.strictEqual(aligned[1]?.sourceRowNo, 100);
+  assert.strictEqual(aligned[1], aligned[0]);
+});
+
 console.log(`\n${pass} 通过，${fail} 失败`);
 if (fail > 0) {
   console.log(failures.join("\n"));
