@@ -47,7 +47,10 @@ export default async function DeptStaffPage({
     <PersonnelListView
       basePath="/employees/views/dept-staff"
       searchParams={sp}
-      locked={{ status: "OPS" }}
+      // 2026-12-04 修：此前锁 status="OPS"，但 OPS 状态库里从来没有（2026-12-01
+      // 导出侧已注明），列表一直是空的。改按运营部部门 + 在职筛，与本页头部的
+      // 计数口径一致（departmentId + ACTIVE/RESIGNED），也与导出侧按门店筛一致。
+      locked={{ departmentId: String(dept.id), status: "ACTIVE" }}
       title="运营部（公司管理层）"
       hint="对应 Excel「运营部」Sheet —— 这批人是公司的人，不属于任何门店。"
       advanced
