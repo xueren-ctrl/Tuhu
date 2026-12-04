@@ -81,7 +81,10 @@ export async function POST(req: Request, ctx: Ctx) {
         { status: 207 }
       );
     }
-    return NextResponse.json({ ok: true, data });
+    // 2026-12-04 直接 API 复查：207 分支有了 batchStatus，成功分支也加
+    // 一个对称的 batchStatus: "OK"，调用方按统一字段判断，不用再区分
+    // 207 才有、200 没有。
+    return NextResponse.json({ ok: true, batchStatus: "OK", data });
   } catch (e) {
     if (e instanceof VersionConflictError) {
       return NextResponse.json({ ok: false, error: e.message, code: "VERSION_CONFLICT" }, { status: 409 });
