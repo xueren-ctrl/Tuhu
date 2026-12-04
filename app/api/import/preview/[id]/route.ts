@@ -66,10 +66,14 @@ export async function POST(req: Request, ctx: Ctx) {
     // 有失败项：用 207 明确告诉调用方「不是全部成功」，避免前端误判为成功
     // 2026-12-03 OpenCode 复查 R2：文案用累计已写入数，不用本轮数——
     // 重试时本轮可能为 0，但之前尝试已写入，报 0 条会误导。
+    // 2026-12-04 OpenCode 复查 N2：标签也按累计数推导——累计为 0 时批次
+    // 状态是 FAILED，不能再写「部分成功」，否则直接调接口的调用方会拿到
+    // 与批次状态不一致的文案。
     if (data.failed > 0) {
       const written = data.cumulativeWritten ?? data.updated + data.created;
+      const label = written > 0 ? "部分成功" : "写入失败";
       return NextResponse.json(
-        { ok: false, error: `部分成功：成功 ${written} 条，失败 ${data.failed} 条`, data },
+        { ok: false, error: `${label}：成功 ${written} 条，失败 ${data.failed} 条`, data },
         { status: 207 }
       );
     }
