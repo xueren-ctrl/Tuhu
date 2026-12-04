@@ -218,7 +218,10 @@ const OPS_RESIGNED_COLUMNS: SheetColumnSpec[] = [
   col("序号", COMPUTED.SEQ),
   col("门店名称", COMPUTED.STORE),
   col("入职时间", "hireDate"),
-  col("在职期限", COMPUTED.RESIGNED_TENURE),
+  // 2026-12-04 用户定（以人工表为准）：在职期限无离职日期时不再留空，
+  // 改按在职年限算到今天（林炜哲：入职 2026-07-17 → 今天 = 0年4个月，与人工表一致）。
+  // 本表无「首月保障」列，2026-11-24 离职表 C35/C36 错位问题不适用；离职表仍用 RESIGNED_TENURE。
+  col("在职期限", COMPUTED.TENURE),
   col("姓名", "name"),
   col("职位", COMPUTED.POSITION),
   col("是否住宿舍", "dormitory"),
