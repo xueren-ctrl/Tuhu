@@ -69,11 +69,15 @@ export async function POST(req: Request, ctx: Ctx) {
     // 2026-12-04 OpenCode 复查 N2：标签也按累计数推导——累计为 0 时批次
     // 状态是 FAILED，不能再写「部分成功」，否则直接调接口的调用方会拿到
     // 与批次状态不一致的文案。
+    // 2026-12-04 直接 API 复查：207 按惯例表示「部分成功」，累计为 0 时
+    // 文案是「写入失败」会与状态码拧巴——响应体加机器可读的 batchStatus，
+    // 调用方按它判断，不用解析中文文案。
     if (data.failed > 0) {
       const written = data.cumulativeWritten ?? data.updated + data.created;
       const label = written > 0 ? "部分成功" : "写入失败";
+      const batchStatus = written > 0 ? "PARTIAL" : "FAILED";
       return NextResponse.json(
-        { ok: false, error: `${label}：成功 ${written} 条，失败 ${data.failed} 条`, data },
+        { ok: false, error: `${label}：成功 ${written} 条，失败 ${data.failed} 条`, batchStatus, data },
         { status: 207 }
       );
     }

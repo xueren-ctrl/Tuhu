@@ -197,10 +197,12 @@ export default function ImportPreviewPanel() {
       // 「重试完成写入」且本轮无行级失败时，服务端返回 200，但本轮 updated /
       // created 都是 0，只报本轮会显示「修改 0 人、新增 0 人」，与 207 分支
       // 的累计口径不一致。两者都报：本次多少、累计多少。
+      // 2026-12-04 直接 API 复查：成功分支 tone 是 ok，失败数恒为 0（有失败
+      // 会走 207），「失败 0 人」是冗余——只在真的有失败时才写出来。
       const total = d.cumulativeWritten ?? d.updated + d.created;
       setMsg({
         tone: "ok",
-        text: `已写入：本次修改 ${d.updated} 人、新增 ${d.created} 人、无变化 ${d.unchanged} 人、失败 ${d.failed} 人；累计已写入 ${total} 人。所有人员视图与统计已同步。`,
+        text: `已写入：本次修改 ${d.updated} 人、新增 ${d.created} 人、无变化 ${d.unchanged} 人${d.failed > 0 ? `、失败 ${d.failed} 人` : ""}；累计已写入 ${total} 人。所有人员视图与统计已同步。`,
       });
       setPreview(null);
       setFile(null);
