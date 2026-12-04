@@ -95,9 +95,14 @@ export async function POST(req: Request, ctx: Ctx) {
     // 2026-12-03 B2 跟进（OpenCode 复查 S1）：收敛失败时员工改动已提交，
     // 批次已补偿为可重试状态。返回 207 + 部分结果，让前端显示重试入口，
     // 而不是 400 无数据（前端会在 400 路径上对 undefined 取 updated 而崩溃）。
+    // 2026-12-04 全功能测试 T1：这条 207 也要带 batchStatus——常规 207
+    // 有 PARTIAL/FAILED、成功 200 有 "OK"，只有这里漏了；用与常规 207
+    // 同一表达式推导，调用方按统一字段判断。
     if (e instanceof ConvergenceError) {
+      const written = e.result.cumulativeWritten ?? e.result.updated + e.result.created;
+      const batchStatus = written > 0 ? "PARTIAL" : "FAILED";
       return NextResponse.json(
-        { ok: false, error: e.message, code: "CONVERGENCE_FAILED", data: e.result },
+        { ok: false, error: e.message, code: "CONVERGENCE_FAILED", batchStatus, data: e.result },
         { status: 207 }
       );
     }
