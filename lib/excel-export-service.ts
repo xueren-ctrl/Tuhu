@@ -880,7 +880,10 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
     const FORCE_REUSE_NAMES = new Set(["刘超勇", "邹旭敏"]);
     const aligned = alignToOriginalOrder(entries, allRows, {
       reuseExhausted: true,
-      append: (r) => !r.importBatch && statuses.includes(String(r.status)),
+      // 2026-12-04 用户定（以人工表为准）：除数据库外，所有表只写人工表的行，
+      // 库里仅存于数据库的档案不追加到任何表（引用同一条数据就是同一个人；
+      // 只存在于数据库的，就只存在数据库）。此前追加系统新建员工的做法已停用。
+      append: () => false,
       onIdMismatch: () => {
         idMismatch++;
       },
