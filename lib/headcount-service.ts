@@ -87,6 +87,11 @@ export interface HeadcountSummary {
 
 const trim = (s: unknown) => String(s ?? "").trim();
 
+/** 南昌3店（虚拟分组，3 家真实门店）—— 2026-12-04 用户定：编制表不加南昌3店的人。
+ *  门店：11 南昌崇仁人民大道店、12 南昌抚河中路店、32 抚州乐安新二中店。
+ *  注意：南昌三店西路店（id 9）等其他南昌门店不在其中。 */
+export const EXCLUDED_NC3_STORE_IDS = new Set([11, 12, 32]);
+
 export async function getStoreHeadcount(): Promise<{
   rows: HeadcountRow[];
   summary: HeadcountSummary;
@@ -121,6 +126,8 @@ export async function getStoreHeadcount(): Promise<{
 
   for (const e of employees) {
     if (e.storeId === null) continue;
+    // 2026-12-04 用户定：编制表不加南昌3店的人（见 EXCLUDED_NC3_STORE_IDS）。
+    if (EXCLUDED_NC3_STORE_IDS.has(e.storeId)) continue;
     const grade = trim(e.jobGradeRaw);
     const note = trim(e.positionNote);
     if (grade === "店长" || grade === "代理店长") {
@@ -156,7 +163,10 @@ export async function getStoreHeadcount(): Promise<{
   //    导出永远是空的（门店人员编制/分布明细/流失率三表同病）。
   //    没有计划的门店：满编全为 null（导出留空），现有人数照常实时统计。
   const planByStore = new Map(plans.map((h) => [h.storeId, h]));
-  const storeIds = new Set<number>([...planByStore.keys(), ...stat.keys()]);
+  // 2026-12-04：南昌3店不进编制表（即使以后有了满编计划也不出现）。
+  const storeIds = new Set<number>(
+    [...planByStore.keys(), ...stat.keys()].filter((id) => !EXCLUDED_NC3_STORE_IDS.has(id))
+  );
   const storeNames = new Map<number, string>();
   for (const h of plans) storeNames.set(h.storeId, h.store.name);
   const missingNames = [...storeIds].filter((id) => !storeNames.has(id));

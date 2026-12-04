@@ -1355,6 +1355,12 @@ async function writeStatSheets(wb: ExcelJS.Workbook, month: string): Promise<Exp
       }
       const sumRow = dataStart + hc.rows.length; // 合计行写在新数据之后
       const lastRow = tplLast;
+      // ⚠️ 2026-12-04 修：先取消数据区 A/B 列的旧合并再写。原表合计行 A40:B40 是
+      //    合并单元格，行布局变了之后若不取消，门店名（写进 B 列合并从格）会被
+      //    putCell 拒绝——实测南昌崇仁人民大道店因此名字为空（流失率表 2026-11-24
+      //    已修过同样的问题）。合计行探测已在上面完成（探测依赖合并读 B 列），
+      //    所以取消合并必须放在探测之后、写行之前。
+      unmergeCellsIn(ws, dataStart, lastRow, 1, 2);
       clearRange(ws, dataStart, lastRow, 1, layout.lastCol);
       if (hasSumRow) putCell(ws, sumRow, 1, "所有店铺合计：");
 

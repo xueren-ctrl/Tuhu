@@ -382,7 +382,8 @@ export async function getAttrition({ month }: MonthParam): Promise<{
  *
  * ⚠️ `SheetRow.cells` 是 JSON 字符串数组，面试时间在 Excel 的 F 列（index 5）。
  *    面试时间在导入时存成「YYYY-MM-DD」或 ISO 串 —— 这里做前缀匹配当月。
- *    招聘人在 O 列（index 14）。
+ *    招聘人在 N 列（index 13）。SheetRow 招聘表每行只有 14 个元素（A–N 列），
+ *    index 14 越界恒为 undefined —— 2026-12-04 修（此前邀约数量全表恒为 0）。
  */
 async function getInvitesByRecruiter(start: Date, end: Date): Promise<Map<string, number>> {
   const prefix = start.toISOString().slice(0, 7); // YYYY-MM
@@ -398,7 +399,7 @@ async function getInvitesByRecruiter(start: Date, end: Date): Promise<Map<string
     if (!interviewAt.startsWith(prefix)) continue;
     // 防止把 2026-08 误配到 2026-08-15 之外的情况：同月即可
     if (interviewAt < start.toISOString().slice(0, 10) || interviewAt >= end.toISOString().slice(0, 10)) continue;
-    const recruiter = String(cells[14] ?? "").trim();
+    const recruiter = String(cells[13] ?? "").trim();
     if (!recruiter) continue;
     map.set(recruiter, (map.get(recruiter) ?? 0) + 1);
   }

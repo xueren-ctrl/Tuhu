@@ -471,6 +471,28 @@ try {
     assert.strictEqual(cellText(outResignWs, 1128, resignNameCol), "邹旭敏");
     assert.strictEqual(cellDate(outResignWs, 1128, 3), "2023-07-01");
   });
+
+  // ---------- ⑦ 2026-12-04 三修：编制表门店名不为空（锁合并单元格修 + 南昌3店排除） ----------
+  // 模板合计行 A40:B40 是合并单元格，修前门店名写进 B 列合并从格被 putCell 拒绝，
+  // 南昌崇仁人民大道店名字为空；修后导出前先取消数据区 A/B 列合并。
+  // 同时锁南昌3店排除：编制表应为 36 家门店，不含南昌崇仁/抚河中路/乐安新二中。
+  check("E21", "编制表 36 家门店、门店名全部非空且不含南昌3店", () => {
+    const hcWs = outWb.getWorksheet("门店人员编制");
+    if (!hcWs) throw new Error("导出结果里没有「门店人员编制」");
+    const names = [];
+    for (let r = 4; r <= hcWs.rowCount; r++) {
+      if (String(hcWs.getRow(r).getCell(1).value ?? "").includes("合计")) break;
+      const v = hcWs.getRow(r).getCell(2).value;
+      names.push(v === null || v === undefined ? "" : String(v).trim());
+    }
+    assert.strictEqual(names.length, 36, `编制门店数应为 36，实为 ${names.length}`);
+    const blanks = names.map((n, i) => (n === "" ? 4 + i : -1)).filter((x) => x >= 0);
+    assert.deepStrictEqual(blanks, [], `编制表门店名为空的行：${blanks.join("、")}`);
+    const nc3 = names.filter((n) =>
+      ["南昌崇仁人民大道店", "南昌抚河中路店", "抚州乐安新二中店"].includes(n)
+    );
+    assert.deepStrictEqual(nc3, [], `南昌3店不应出现在编制表，实有：${nc3.join("、")}`);
+  });
 } finally {
   // 先切回仓库根目录再删临时目录：Windows 上删不掉当前工作目录
   try {
