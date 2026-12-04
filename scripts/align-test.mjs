@@ -642,8 +642,11 @@ check("SI-23", "2026-12-04 OpenCode 复查：身份证是“没找到”时仍�
   assert.strictEqual(aligned[0], null);
 });
 
-check("SI-24", "2026-12-04 OpenCode 复查：同名同入职同身份证同电话同门店，但状态不同时仍留空", () => {
-  // 两条候选除状态外全同（一条在职、一条离职），是两段任职不是重复导入 → 不取。
+check("SI-24", "2026-12-04 改（用户定：刘超勇一条在运营部、一条只在数据库）：同名同入职同身份证同电话同门店，仅状态不同时按本表状态取，不留空", () => {
+  // 两条候选除状态外全同（一条在职、一条离职/仅数据库），同名同入职日期不可能是
+  // 两段任职（两段入职日期必不同），只是重复档案被改了状态 → 按本表状态取。
+  // 旧断言（留空）是错的：对账把重复条标 RESIGNED/CANDIDATE 后，运营部 R8
+  // 会被留空，用户已明确要刘超勇在运营部。
   const ent = {
     row: 8,
     name: "刘超勇",
@@ -664,12 +667,49 @@ check("SI-24", "2026-12-04 OpenCode 复查：同名同入职同身份证同电�
   });
   const opts = {
     reuseExhausted: true,
+    onlyStatuses: ["ACTIVE"],
     append: (r) => !r.importBatch && String(r.status) === "ACTIVE",
   };
   const rows = [emp(62, 64, "ACTIVE"), emp(2007, 2072, "RESIGNED")];
   const aligned = alignToOriginalOrder([ent], rows, opts);
   assert.strictEqual(aligned.length, 1);
-  assert.strictEqual(aligned[0], null);
+  assert.strictEqual(aligned[0]?.id, 62);
+});
+
+check("SI-26", "2026-12-04 用户定：刘超勇重复条已是 CANDIDATE（仅数据库），运营部行仍取 ACTIVE 的 id 62", () => {
+  const ent = {
+    row: 8,
+    name: "刘超勇",
+    hireDate: "2024-09-22",
+    idCard: "110101199001010000",
+    phone: "13000000000",
+  };
+  const emp = (id, sourceRowNo, status) => ({
+    id,
+    sourceRowNo,
+    name: "刘超勇",
+    status,
+    hireDate: new Date("2024-09-22T00:00:00.000Z"),
+    idCardNo: "110101199001010000",
+    phone: "13000000000",
+    storeId: 37,
+    importBatch: true,
+  });
+  const opts = {
+    reuseExhausted: true,
+    onlyStatuses: ["ACTIVE"],
+    append: (r) => !r.importBatch && String(r.status) === "ACTIVE",
+  };
+  const rows = [emp(62, 64, "ACTIVE"), emp(2007, 2072, "CANDIDATE")];
+  const aligned = alignToOriginalOrder([ent], rows, opts);
+  assert.strictEqual(aligned.length, 1);
+  assert.strictEqual(aligned[0]?.id, 62);
+  // 反向：运营部离职行（onlyStatuses RESIGNED）取不到 ACTIVE，只能取 RESIGNED；
+  // 本例两条都不是 RESIGNED → 不取（刘超勇本就不在人工表运营部离职里）。
+  const optsLz = { ...opts, onlyStatuses: ["RESIGNED"] };
+  const alignedLz = alignToOriginalOrder([ent], rows, optsLz);
+  assert.strictEqual(alignedLz.length, 1);
+  assert.strictEqual(alignedLz[0], null);
 });
 
 check("SI-25", "2026-12-04 OpenCode 复查：同名同入职同身份证同电话同门店同状态，仅参保日期不同时仍留空", () => {

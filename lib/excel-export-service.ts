@@ -505,6 +505,22 @@ const sameDisplayRecord = (a: Record<string, unknown>, b: Record<string, unknown
     return displayValue(a[f]) === displayValue(b[f]);
   });
 
+/** 除 status 外其余 DISPLAY_FIELDS 是否一致（938388e 分支：重复档案仅状态不同时用）。
+ *  同名同入职日期不可能是两段任职（两段入职日期必不同），状态不同只是重复档案
+ *  被改了状态——此时按本表状态取，不留空。 */
+const sameDisplayRecordExceptStatus = (
+  a: Record<string, unknown>,
+  b: Record<string, unknown>
+): boolean =>
+  DISPLAY_FIELDS.filter((f) => f !== "status").every((f) => {
+    if (DATE_FIELDS.has(f)) {
+      return (
+        formatDate(a[f] as Date | string | null) === formatDate(b[f] as Date | string | null)
+      );
+    }
+    return displayValue(a[f]) === displayValue(b[f]);
+  });
+
 function alignToOriginalOrder(
   originalEntries: Array<{ row?: number; name: string; hireDate?: string; idCard?: string; phone?: string }>,
   rows: Record<string, unknown>[],
@@ -678,17 +694,35 @@ function alignToOriginalOrder(
         // （刘超勇：运营部行，id 62 与 2007 在显示字段上全同。）
         // 注意：这里只验证了“显示内容一致”，没有也不需要证明它是“重复导入”——
         // 显示一致就不会张冠李戴。任一显示字段不同、或身份证为空，仍不取。
+        // 2026-12-04 晚（用户定：刘超勇一条在运营部、一条只在数据库）：
+        // 两条候选除状态外全同时，也取——按本表状态取（onlyStatuses 有则优先
+        // 合本表状态的，没有则取 id 最小）。同名同入职日期不可能是两段任职，
+        // 状态不同只是重复档案被改了状态（对账时重复条被标 RESIGNED/CANDIDATE），
+        // 再留空就是错的（SI-24 旧断言已改）。
         if (!pick) {
           const first = nameHireHits[0];
-          if (
-            recId(first) !== "" &&
-            nameHireHits.every((r) => sameDisplayRecord(r, first))
-          ) {
+          if (recId(first) !== "") {
             const numId = (r: Record<string, unknown>) =>
               typeof r.id === "number" && Number.isFinite(r.id)
                 ? r.id
                 : Number.MAX_SAFE_INTEGER;
-            pick = [...nameHireHits].sort((a, b) => numId(a) - numId(b))[0];
+            const byId = (arr: Record<string, unknown>[]) =>
+              [...arr].sort((a, b) => numId(a) - numId(b))[0];
+            if (nameHireHits.every((r) => sameDisplayRecord(r, first))) {
+              pick = byId(nameHireHits);
+            } else if (
+              nameHireHits.every((r) => sameDisplayRecordExceptStatus(r, first))
+            ) {
+              // 仅状态不同：只取合本表状态的（onlyStatuses 有则必合，否则宁可留空，
+              // 不张冠李戴）；无 onlyStatuses 时取 id 最小。
+              let pool = nameHireHits;
+              if (onlyStatuses) {
+                pool = nameHireHits.filter((r) =>
+                  onlyStatuses.includes(String(r.status))
+                );
+              }
+              if (pool.length) pick = byId(pool);
+            }
           }
         }
       }
@@ -872,11 +906,16 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
     // 步骤 ②/③ 只取本表状态的记录（在职→ACTIVE，离职→RESIGNED）：
     // 身份证/电话兜底认到人但拿错段，比留空更糟（2026-12-02 对比：
     // 袁斯荣 R144 取到在职记录、魏祖凯 R943 错失最后一段）。
-    // 南昌3店/运营部/运营部离职的状态是虚拟的（NC3/OPS/OPS_RESIGNED，
-    // 员工库里没有这些状态），不限制。
+    // 南昌3店/运营部/运营部离职的库内状态是虚拟的（NC3/OPS/OPS_RESIGNED，
+    // 员工库里没有这些状态），但它们的真实状态就是 ACTIVE/RESIGNED——
+    // 2026-12-04 晚补：也传真实状态，让 ① 的重复档案分支（仅状态不同时）
+    // 按本表状态取（运营部取 ACTIVE、运营部离职取 RESIGNED），不再留空。
     const SHEET_ONLY_STATUSES: Record<string, string[]> = {
       在职: ["ACTIVE"],
       离职: ["RESIGNED"],
+      南昌3店: ["ACTIVE"],
+      运营部: ["ACTIVE"],
+      运营部离职: ["RESIGNED"],
     };
     // 2026-12-03 用户定：离职表里刘超勇、邹旭敏的重复行改回复用（跟人工表一样），
     // 魏祖凯保持各分一段——按人名写的例外，只传给离职表。
