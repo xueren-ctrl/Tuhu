@@ -883,10 +883,12 @@ export async function exportExcel(opts: { month?: string } = {}): Promise<Export
     const FORCE_REUSE_NAMES = new Set(["刘超勇", "邹旭敏"]);
     const aligned = alignToOriginalOrder(entries, allRows, {
       reuseExhausted: true,
-      // 2026-12-04 用户定（以人工表为准）：除数据库外，所有表只写人工表的行，
-      // 库里仅存于数据库的档案不追加到任何表（引用同一条数据就是同一个人；
-      // 只存在于数据库的，就只存在数据库）。此前追加系统新建员工的做法已停用。
-      append: () => false,
+      // 2026-12-04 用户定（以人工表为准）：导入进来的老档案（有 importBatch）
+      // 若不在人工表里，只存在数据库，不追加到任何表；但正常用系统加的人
+      // （无 importBatch）要追加到对应状态的表（在职/离职/运营部等），否则
+      // 系统加了人导出里看不到。2026-12-04 22:57 用户问后修正：此前一刀切
+      // 改为 () => false 会把系统加的人也拦在外面，是错的。
+      append: (r) => !r.importBatch && statuses.includes(String(r.status)),
       onIdMismatch: () => {
         idMismatch++;
       },
