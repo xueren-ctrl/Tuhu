@@ -500,6 +500,209 @@ check("SI-19", "2026-12-03 OpenCode 复查 b69197a SEVERE：forceReuseNames 的�
   assert.strictEqual(aligned[1], aligned[0]);
 });
 
+check("SI-20", "2026-12-04 用户定：刘超勇运营部行，两条完全相同的在职记录（重复导入）取 id 最小的一条，不留空", () => {
+  // 模板运营部 R8 只有一行（刘超勇，入职 2024-09-22）；库里两条在职记录除 id/源行号/
+  // 导入批次等内部字段外全同（id 62 与 2007，门店都是运营部）。旧逻辑：① 多条且身份证/
+  // 电话分不出 → ②/③ pickUnique 多条 → 留空。修后：候选在身份证/电话/门店/状态上
+  // 完全相同 → 取 id 最小的一条。输入顺序故意打乱，取到的仍应是 id 62。
+  const ent = {
+    row: 8,
+    name: "刘超勇",
+    hireDate: "2024-09-22",
+    idCard: "110101199001010000",
+    phone: "13000000000",
+  };
+  const emp = (id, sourceRowNo, status, hireDate, storeId) => ({
+    id,
+    sourceRowNo,
+    name: "刘超勇",
+    status,
+    hireDate: hireDate ? new Date(hireDate + "T00:00:00.000Z") : null,
+    idCardNo: "110101199001010000",
+    phone: "13000000000",
+    storeId,
+    importBatch: true,
+  });
+  const opts = {
+    reuseExhausted: true,
+    append: (r) => !r.importBatch && String(r.status) === "ACTIVE",
+  };
+  const rows = [
+    emp(2007, 2072, "ACTIVE", "2024-09-22", 37),
+    emp(62, 64, "ACTIVE", "2024-09-22", 37),
+    emp(233, 239, "RESIGNED", "2020-03-15", 25),
+  ];
+  const aligned = alignToOriginalOrder([ent], rows, opts);
+  assert.strictEqual(aligned.length, 1);
+  assert.strictEqual(aligned[0]?.id, 62);
+  // 两行模板行：第一行取 id 62，第二行取剩下那条 id 2007（显示内容相同）。
+  const aligned2 = alignToOriginalOrder([ent, { ...ent, row: 9 }], rows, opts);
+  assert.strictEqual(aligned2.length, 2);
+  assert.strictEqual(aligned2[0]?.id, 62);
+  assert.strictEqual(aligned2[1]?.id, 2007);
+});
+
+check("SI-21", "2026-12-04：同名同入职同身份证同电话但门店不同时仍留空（两段任职，不猜）", () => {
+  // 两条记录除门店外全同，但一家东城景湖春天店、一家厚街中心大道店，
+  // 是两段任职不是重复导入 → 不取，宁可留空。
+  const ent = {
+    row: 183,
+    name: "李平",
+    hireDate: "2025-01-01",
+    idCard: "430922200406159681",
+    phone: "19168788543",
+  };
+  const emp = (id, sourceRowNo, status, hireDate, storeId) => ({
+    id,
+    sourceRowNo,
+    name: "李平",
+    status,
+    hireDate: hireDate ? new Date(hireDate + "T00:00:00.000Z") : null,
+    idCardNo: "430922200406159681",
+    phone: "19168788543",
+    storeId,
+    importBatch: true,
+  });
+  const opts = {
+    reuseExhausted: true,
+    append: (r) => !r.importBatch && String(r.status) === "ACTIVE",
+  };
+  const rows = [
+    emp(2009, 135, "ACTIVE", "2025-01-01", 5),
+    emp(132, 1239, "ACTIVE", "2025-01-01", 15),
+  ];
+  const aligned = alignToOriginalOrder([ent], rows, opts);
+  assert.strictEqual(aligned.length, 1);
+  assert.strictEqual(aligned[0], null);
+});
+
+check("SI-22", "2026-12-04 OpenCode 复查：同名同入职同身份证同电话同门店同状态，但银行卡号不同时仍留空", () => {
+  // 两条候选除银行卡号外全同：显示内容会不一样 → 不能取，宁可留空。
+  // （银行卡号是虚构的测试值。）
+  const ent = {
+    row: 8,
+    name: "刘超勇",
+    hireDate: "2024-09-22",
+    idCard: "110101199001010000",
+    phone: "13000000000",
+  };
+  const emp = (id, sourceRowNo, bankAccountNo) => ({
+    id,
+    sourceRowNo,
+    name: "刘超勇",
+    status: "ACTIVE",
+    hireDate: new Date("2024-09-22T00:00:00.000Z"),
+    idCardNo: "110101199001010000",
+    phone: "13000000000",
+    storeId: 37,
+    bankAccountNo,
+    importBatch: true,
+  });
+  const opts = {
+    reuseExhausted: true,
+    append: (r) => !r.importBatch && String(r.status) === "ACTIVE",
+  };
+  const rows = [
+    emp(62, 64, "6211111111111111111"),
+    emp(2007, 2072, "6222222222222222222"),
+  ];
+  const aligned = alignToOriginalOrder([ent], rows, opts);
+  assert.strictEqual(aligned.length, 1);
+  assert.strictEqual(aligned[0], null);
+});
+
+check("SI-23", "2026-12-04 OpenCode 复查：身份证是“没找到”时仍留空（归一后为空，不能证明是同一人）", () => {
+  // 两条候选身份证都是“没找到”（normalizeIdCard 后为空），不能证明是同一人 → 不取。
+  // 模板行的身份证经 readOriginalOrder 归一后也是 ""。
+  const ent = {
+    row: 8,
+    name: "刘超勇",
+    hireDate: "2024-09-22",
+    idCard: "",
+    phone: "13000000000",
+  };
+  const emp = (id, sourceRowNo) => ({
+    id,
+    sourceRowNo,
+    name: "刘超勇",
+    status: "ACTIVE",
+    hireDate: new Date("2024-09-22T00:00:00.000Z"),
+    idCardNo: "没找到",
+    phone: "13000000000",
+    storeId: 37,
+    importBatch: true,
+  });
+  const opts = {
+    reuseExhausted: true,
+    append: (r) => !r.importBatch && String(r.status) === "ACTIVE",
+  };
+  const rows = [emp(62, 64), emp(2007, 2072)];
+  const aligned = alignToOriginalOrder([ent], rows, opts);
+  assert.strictEqual(aligned.length, 1);
+  assert.strictEqual(aligned[0], null);
+});
+
+check("SI-24", "2026-12-04 OpenCode 复查：同名同入职同身份证同电话同门店，但状态不同时仍留空", () => {
+  // 两条候选除状态外全同（一条在职、一条离职），是两段任职不是重复导入 → 不取。
+  const ent = {
+    row: 8,
+    name: "刘超勇",
+    hireDate: "2024-09-22",
+    idCard: "110101199001010000",
+    phone: "13000000000",
+  };
+  const emp = (id, sourceRowNo, status) => ({
+    id,
+    sourceRowNo,
+    name: "刘超勇",
+    status,
+    hireDate: new Date("2024-09-22T00:00:00.000Z"),
+    idCardNo: "110101199001010000",
+    phone: "13000000000",
+    storeId: 37,
+    importBatch: true,
+  });
+  const opts = {
+    reuseExhausted: true,
+    append: (r) => !r.importBatch && String(r.status) === "ACTIVE",
+  };
+  const rows = [emp(62, 64, "ACTIVE"), emp(2007, 2072, "RESIGNED")];
+  const aligned = alignToOriginalOrder([ent], rows, opts);
+  assert.strictEqual(aligned.length, 1);
+  assert.strictEqual(aligned[0], null);
+});
+
+check("SI-25", "2026-12-04 OpenCode 复查：同名同入职同身份证同电话同门店同状态，仅参保日期不同时仍留空", () => {
+  // 两条候选仅 insuredDate 不同（社保表写出该字段）→ 显示内容会不一样 → 不取。
+  const ent = {
+    row: 8,
+    name: "刘超勇",
+    hireDate: "2024-09-22",
+    idCard: "110101199001010000",
+    phone: "13000000000",
+  };
+  const emp = (id, sourceRowNo, insuredDate) => ({
+    id,
+    sourceRowNo,
+    name: "刘超勇",
+    status: "ACTIVE",
+    hireDate: new Date("2024-09-22T00:00:00.000Z"),
+    idCardNo: "110101199001010000",
+    phone: "13000000000",
+    storeId: 37,
+    insuredDate: insuredDate ? new Date(insuredDate + "T00:00:00.000Z") : null,
+    importBatch: true,
+  });
+  const opts = {
+    reuseExhausted: true,
+    append: (r) => !r.importBatch && String(r.status) === "ACTIVE",
+  };
+  const rows = [emp(62, 64, "2024-10-01"), emp(2007, 2072, "2024-11-01")];
+  const aligned = alignToOriginalOrder([ent], rows, opts);
+  assert.strictEqual(aligned.length, 1);
+  assert.strictEqual(aligned[0], null);
+});
+
 console.log(`\n${pass} 通过，${fail} 失败`);
 if (fail > 0) {
   console.log(failures.join("\n"));

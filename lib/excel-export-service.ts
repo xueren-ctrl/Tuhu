@@ -459,6 +459,49 @@ export function readOriginalOrder(
  *    实测：江新旺在职行（模板写技术店长，来自离职那段）旧版因身份证优先
  *    配到在职的机修主管记录，修后按入职日期配到离职那段的技术店长。
  */
+
+/** employeeValues 写出的全部业务字段（不含内部字段 id / employeeId / sourceRowNo / importBatch / createdAt / updatedAt 等）。
+ *  2026-12-04：步骤 ① 多条候选无法区分时，只有这些字段全同，才认定“取哪条写出的内容都一样”。 */
+const DISPLAY_FIELDS = [
+  "storeId", "departmentNameRaw", "storeNameRaw", "positionId",
+  "name", "idCardNo", "phone", "workPhone",
+  "jobGradeRaw", "positionNote", "dormitory", "socialInsurancePurchased",
+  "emergencyContact1", "emergencyPhone1", "emergencyContact2", "emergencyPhone2",
+  "laborContract", "socialInsuranceAgreement", "fireSafetyCommitment",
+  "dormitoryWaiver", "onboardingMedical",
+  "bankBranch", "bankAccountNo", "salaryTerms", "firstMonthGuarantee",
+  "currentAddress", "householdAddress",
+  "recruiterName", "mentorName", "certificateLevel", "remark", "remark3",
+  "minorNote", "resignReason",
+  "interviewDate", "interviewLocation", "interviewResult", "interviewerName", "interviewHired",
+  "docResume", "docInterviewEvaluation", "docInterviewEvaluation2", "docOnboardingForm",
+  "hireDate", "resignDate", "resignDateRaw",
+  "age", "ageRaw", "status",
+  // insuredDate：社保表写出（1065 行），人员表不写；alignToOriginalOrder 各表共用，
+  // 保守起见也纳入比较（仅该字段不同时留空，宁可误拒不误取）。
+  "insuredDate",
+];
+
+/** 单个字段按 employeeValues 的归一口径转成可比文本（空→""，日期→yyyy-MM-dd，"没找到"→""）。 */
+const displayValue = (v: unknown): string => {
+  if (v === null || v === undefined) return "";
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  const t = String(v).trim();
+  return t === NOT_FOUND ? "" : t;
+};
+
+/** 两条记录在导出显示上是否完全一致（全部 DISPLAY_FIELDS 按 employeeValues 的口径归一后相等：
+ *  日期字段用 formatDate（与 employeeValues 的 d() 同一函数），其他字段按 s() 的口径）。 */
+const sameDisplayRecord = (a: Record<string, unknown>, b: Record<string, unknown>): boolean =>
+  DISPLAY_FIELDS.every((f) => {
+    if (DATE_FIELDS.has(f)) {
+      return (
+        formatDate(a[f] as Date | string | null) === formatDate(b[f] as Date | string | null)
+      );
+    }
+    return displayValue(a[f]) === displayValue(b[f]);
+  });
+
 function alignToOriginalOrder(
   originalEntries: Array<{ row?: number; name: string; hireDate?: string; idCard?: string; phone?: string }>,
   rows: Record<string, unknown>[],
@@ -625,6 +668,25 @@ function alignToOriginalOrder(
         if (!pick && ent.phone) {
           const phoneHits = nameHireHits.filter((r) => recPhone(r) === ent.phone);
           if (phoneHits.length === 1) pick = phoneHits[0];
+        }
+        // 2026-12-04：仍多条且无法区分 → 若全部候选在导出显示字段上完全一致
+        // （按 employeeValues 的口径归一后比较，见 DISPLAY_FIELDS），取哪条写出的
+        // 内容都一样 → 取 id 最小的一条，不留空。
+        // （刘超勇：运营部行，id 62 与 2007 在显示字段上全同。）
+        // 注意：这里只验证了“显示内容一致”，没有也不需要证明它是“重复导入”——
+        // 显示一致就不会张冠李戴。任一显示字段不同、或身份证为空，仍不取。
+        if (!pick) {
+          const first = nameHireHits[0];
+          if (
+            recId(first) !== "" &&
+            nameHireHits.every((r) => sameDisplayRecord(r, first))
+          ) {
+            const numId = (r: Record<string, unknown>) =>
+              typeof r.id === "number" && Number.isFinite(r.id)
+                ? r.id
+                : Number.MAX_SAFE_INTEGER;
+            pick = [...nameHireHits].sort((a, b) => numId(a) - numId(b))[0];
+          }
         }
       }
     }
