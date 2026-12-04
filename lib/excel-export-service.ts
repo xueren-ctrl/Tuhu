@@ -144,8 +144,11 @@ const STAFF_COLUMNS: Record<string, (string | null)[]> = {
   // ⚠️ 原表第 9/10 列虽然表头是「劳动合同」「备注（薪资）」，实际填的是
   //    **紧急联系人**和其电话（人工表就是这样记的）。这里按原表实际含义取值，
   //    避免把姓名/电话写进劳动合同与薪资字段，也不污染「数据库」表。
+  // 2026-12-04 用户定（以人工表为准）：在职期限无离职日期时不再留空，
+  // 改用 __tenure__（离职算到离职日，无离职日期算到今天；林炜哲 0年4个月）。
+  // 本表无首月保障列，2026-11-24 离职表 C35/C36 错位问题不适用；离职表仍用 __resignedTenure__。
   运营部离职: [
-    "__seq__", "storeId", "hireDate", "__resignedTenure__", "name", "jobGradeRaw", "dormitory",
+    "__seq__", "storeId", "hireDate", "__tenure__", "name", "jobGradeRaw", "dormitory",
     "socialInsurancePurchased", "emergencyContact1", "emergencyPhone1", "bankBranch",
     "bankAccountNo", "idCardNo", "phone", "workPhone", "householdAddress",
     "__resignDateOrRaw__", "resignReason",
