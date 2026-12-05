@@ -22,9 +22,13 @@ import { OPS_STORE } from "./sheet-fields";
  *   门店归属   = **现门店**（Employee.storeId）。调店（A→B）归属 B 店、
  *                入职日期不变，既不算 A 店的离职，也不算 B 店的入职 ——
  *                按现门店 + 入职/离职日期算，自然就对了，不用特殊处理。
- *   店长名     = 按现门店的在职人员填（jobGradeRaw 原文匹配，与编制/分布一致）：
+ *   店长名     = 优先取指标计划表（AttritionIndicator）里人工表流失率填的
+ *                管理者姓名（2026-12-05 改）；没有计划时才按现门店在职人员
+ *                的工种推导（jobGradeRaw 原文匹配，与编制/分布一致）：
  *                店长 ← {店长, 代理店长}；技术店长 ← 技术店长；副店长 ← 副店长。
  *                同店同工种多人时取入职最早者。
+ *                ⚠️ 工种 ≠ 管理角色：王成龙工种是机修、但担任副店长；
+ *                何莉辉工种是副店长、但担任店长。管理角色以人工表流失率为准。
  *   门店名单   = **在职表里的门店**（用户 2026-12-05 定）：只有在职员工的门店，
  *                且排除南昌3店（另有专表）与运营部（部门不是门店）。
  *                无在职员工的门店（骏达中路/常马路/南昌船山广场店/长安霄边万达店）
@@ -54,10 +58,9 @@ import { OPS_STORE } from "./sheet-fields";
  *    调店按现门店计（用户确认），所以不需要 `storesOfManyAt` 任职历史。
  *
  * 「邀约数量」= 招聘面试登记表里，**面试时间落在当月、招聘人是该店店长**的记录数。
- *   ⚠️ 店长/技术店长/副店长三列取自**现门店在职员工的工种**（见上），不是
- *      指标计划表的手填姓名 —— 计划表是空的，从员工推导是唯一来源。
- *      （旧版注：李正秋库里工种是「店长」，原表流失率记的是「副店长」；
- *       用户 2026-11-24 确认按现门店在职人员填，即按库里工种为准。）
+ *   ⚠️ 店长/技术店长/副店长三列优先取指标计划表（人工表流失率的管理者姓名），
+ *      没有计划时才按现门店在职员工的工种推导（2026-12-05 改；此前按工种推导
+ *      是错的——王成龙工种机修但担任副店长，按工种推导认不出他是副店长）。
  *
  * ── 店长 / 技术店长 / 副店长 三者的关系（用户确认，重要）────────────
  *   **店长与技术店长互斥**：店长 = 全职店长；技术店长 = 由机修晋升的店长，
@@ -324,10 +327,18 @@ export async function getAttrition({ month }: MonthParam): Promise<{
 
     const rate =
       monthStartHeadcount > 0 ? (monthResigned - monthHired) / monthStartHeadcount : null;
+    // ⚠️ 2026-12-05 改：店长名优先取指标计划表（AttritionIndicator）里人工表
+    //   流失率填的管理者姓名，没有计划时才按库里工种推导。
+    //   原因：工种（jobGradeRaw）≠ 管理角色。人工表里同一人的两处记载不同：
+    //   在职表工种列是「工种」（王成龙=机修、吴美夏=客服经理、李正秋=技术店长、
+    //   何莉辉=副店长），流失率管理者列是「管理角色」（王成龙=副店长、吴美夏=
+    //   副店长、李正秋=副店长、何莉辉=店长）。此前把管理角色写进工种字段是错的
+    //   （已纠正回在职表工种），管理角色必须以人工表流失率为准，存在计划表里。
+    const plan = planByStore.get(storeId);
     const managers = {
-      storeManager: pickManager(storeId, ["店长", "代理店长"]),
-      techManager: pickManager(storeId, ["技术店长"]),
-      deputyManager: pickManager(storeId, ["副店长"]),
+      storeManager: plan?.storeManager ?? pickManager(storeId, ["店长", "代理店长"]),
+      techManager: plan?.techManager ?? pickManager(storeId, ["技术店长"]),
+      deputyManager: plan?.deputyManager ?? pickManager(storeId, ["副店长"]),
     };
     // 店长行与副店长行共用的人数（同一门店的数据）
     const baseRow = {
