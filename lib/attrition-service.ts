@@ -335,10 +335,18 @@ export async function getAttrition({ month }: MonthParam): Promise<{
     //   副店长、李正秋=副店长、何莉辉=店长）。此前把管理角色写进工种字段是错的
     //   （已纠正回在职表工种），管理角色必须以人工表流失率为准，存在计划表里。
     const plan = planByStore.get(storeId);
+    const storeMgr = plan?.storeManager ?? pickManager(storeId, ["店长", "代理店长"]);
+    const techMgr = plan?.techManager ?? pickManager(storeId, ["技术店长"]);
+    // ⚠️ 2026-12-05 补：工种推导的副店长若与（计划表的）店长/技术店长是同一人，
+    //    不是副店长——置空。深圳茜坑天虹店的何莉辉：工种是副店长、但担任店长；
+    //    计划表给店长=何莉辉，工种推导给副店长=何莉辉，若不排除会多出一行
+    //    「副=何莉辉」（2026-12-05 实测多出第 40 行）。
+    let deputyMgr = plan?.deputyManager ?? pickManager(storeId, ["副店长"]);
+    if (deputyMgr && (deputyMgr === storeMgr || deputyMgr === techMgr)) deputyMgr = null;
     const managers = {
-      storeManager: plan?.storeManager ?? pickManager(storeId, ["店长", "代理店长"]),
-      techManager: plan?.techManager ?? pickManager(storeId, ["技术店长"]),
-      deputyManager: plan?.deputyManager ?? pickManager(storeId, ["副店长"]),
+      storeManager: storeMgr,
+      techManager: techMgr,
+      deputyManager: deputyMgr,
     };
     // 店长行与副店长行共用的人数（同一门店的数据）
     const baseRow = {
@@ -373,7 +381,15 @@ export async function getAttrition({ month }: MonthParam): Promise<{
     // 该店有副店长 **且已有店长/技术店长** → 才追加一行（人数/流失率相同，只换邀约数量）。
     // ⚠️ 没有店长的门店，副店长就填在本行里（人工表就是这么记的：
     //    店长列空、副店长列填名字，不另起一行）。实测「大朗富华中路店」属于这种。
-    if (managers.deputyManager && inviteName) {
+    // ⚠️ 2026-12-05 补：副店长必须与店长/技术店长是**不同的人**。
+    //    深圳茜坑天虹店的何莉辉：工种是副店长、但担任店长。计划表给店长=何莉辉，
+    //    工种推导给副店长=何莉辉，两者同名——若不排除，会多出一行「副=何莉辉」。
+    if (
+      managers.deputyManager &&
+      inviteName &&
+      managers.deputyManager !== managers.storeManager &&
+      managers.deputyManager !== managers.techManager
+    ) {
       rows.push({
         ...baseRow,
         role: "DEPUTY_MANAGER",

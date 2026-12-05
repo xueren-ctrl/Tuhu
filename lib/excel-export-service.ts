@@ -1576,8 +1576,8 @@ async function writeStatSheets(wb: ExcelJS.Workbook, month: string): Promise<Exp
         if (putCell(ws, target, 2, r.storeName)) written++;
         // ⚠️ 序号 = 门店序号（sortOrder），店长行和副店长行都写——原表里一家
         //    占 2 行的门店序号是跨行合并的（一个序号属于整家店，两行共用）；
-        //    只写店长行的话，独占副店长的门店（深圳茜坑天虹店）会让序号出现
-        //    缺口（1..33、35..44，缺 34）。两行都写，序号连续 1..44。
+        //    只写店长行的话，独占副店长的门店（大朗富华中路店，只有副=李正秋）
+        //    会让序号出现缺口。两行都写，序号连续。
         if (putCell(ws, target, 1, r.sortOrder)) written++;
         if (r.role === "STORE_MANAGER") {
           if (putCell(ws, target, 3, r.managers.storeManager ?? "")) written++;
