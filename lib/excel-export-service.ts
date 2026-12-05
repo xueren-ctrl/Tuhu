@@ -1588,6 +1588,10 @@ async function writeStatSheets(wb: ExcelJS.Workbook, month: string): Promise<Exp
         // ⚠️ 第 9 列「流失率」必须写**小数**（0.14），不能写百分数（14）。
         //   原表该列 numFmt 是 0%，写小数才会显示成 14%；写 14 会显示成 1400%。
         //   原 Excel 公式 `(G4-H4)/F4` 本身也是小数，两边一致。
+        // ⚠️ 2026-12-05 修：写值时一并把第 9 列格式设成 0%。原表只有前 38 行
+        //   带 0% 格式，超出原表的新行（第 39 行起，如长安锦厦新安街店等 6 家）
+        //   没有格式，小数会原样显示成 -0.125；设成 0% 后显示成 -13%，与上
+        //   面 38 行一致。putCell 只写值不设格式，所以这里单独设。
         const vals: (number | string | null)[] = [
           r.monthStartHeadcount,
           r.monthResigned,
@@ -1596,6 +1600,7 @@ async function writeStatSheets(wb: ExcelJS.Workbook, month: string): Promise<Exp
           r.invites,
         ];
         for (let k = 0; k < vals.length; k++) if (putCell(ws, target, 6 + k, vals[k])) written++;
+        if (r.rate !== null) ws.getCell(target, 9).numFmt = "0%";
         rowNo++;
       }
       const { label } = parseMonth(month);
