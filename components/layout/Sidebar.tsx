@@ -23,7 +23,6 @@ const NAV: NavGroup[] = [
     title: "员工表（对应 Excel 各 Sheet）",
     items: [
       ...SHEET_LIST.map((s) => ({ href: `/sheets/${encodeURIComponent(s.key)}`, label: s.label, icon: s.icon })),
-      { href: "/employees/views/other", label: "其他", icon: "◇" },
     ],
   },
   {
@@ -38,7 +37,6 @@ const NAV: NavGroup[] = [
     title: "统计与查询",
     items: [
       { href: "/", label: "首页看板", icon: "▦" },
-      { href: "/employees/views", label: "视图总览", icon: "◱" },
       // 编制表一行代表一家门店（不是一个人），故与各统计视图同组
       { href: "/headcount", label: "门店人员编制", icon: "▥" },
       { href: "/distribution", label: "人员分布明细", icon: "◔" },
@@ -51,7 +49,6 @@ const NAV: NavGroup[] = [
   {
     title: "基础设置",
     items: [
-      { href: "/settings/access", label: "访问入口（手机/外网）", icon: "⇱" },
       { href: "/settings/stores", label: "门店管理", icon: "⌂" },
       { href: "/settings/departments", label: "部门管理", icon: "▣" },
       { href: "/settings/positions", label: "职位管理", icon: "◆" },
@@ -76,7 +73,6 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     if (href === "/") return pathname === "/";
     const base = href.split("?")[0];
     if (base === "/employees") return pathname === "/employees";
-    if (base === "/employees/views") return pathname === "/employees/views";
     // Sheet 页面路径含中文，usePathname 可能返回编码或未编码形式，两种都比对
     const decoded = decodeURI(base);
     const candidates = [base, decoded, encodeURI(decoded)];

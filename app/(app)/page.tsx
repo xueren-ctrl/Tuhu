@@ -72,18 +72,6 @@ export default async function DashboardPage() {
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-brand-200 bg-brand-50 px-3 py-2 text-[12.5px] text-brand-800">
-        <span>
-          第二阶段已上线：<strong>人员视图</strong>（在职 / 离职 / 门店 / 部门 / 分布统计），
-          替代 Excel 的分表视图，全部实时查询员工表。
-        </span>
-        <Link href="/employees/views">
-          <Button size="sm" variant="primary">
-            进入人员视图 →
-          </Button>
-        </Link>
-      </div>
-
       <Alert tone="info">
         状态分布：已入职 <strong>{stats.active}</strong> · 南昌3店 <strong>{stats.nc3}</strong> ·
         运营部 <strong>{stats.ops}</strong> · 离职 <strong>{stats.resigned}</strong> ·

@@ -128,11 +128,6 @@ export default async function PersonnelListView({
         title={`${title}（${result.total} 条）`}
         extra={
           <div className="flex items-center gap-2">
-            <Link href="/employees/views">
-              <Button size="sm" variant="ghost">
-                ← 人员视图总览
-              </Button>
-            </Link>
             <Link href="/employees/new">
               <Button size="sm" variant="primary">
                 ＋ 新增员工
