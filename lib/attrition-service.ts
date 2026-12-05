@@ -189,8 +189,10 @@ export async function getAttrition({ month }: MonthParam): Promise<{
   const { start, end } = parseMonth(month);
 
   // ① 门店名单：指标计划 ∪ 有在职/离职员工的门店（现门店归属）。
-  //    指标计划表（AttritionIndicator）从未导入过（0 行），不能只靠它；
-  //    没有计划的门店照常出数（与编制/分布同一修法，2026-11-24）。
+  //    ⚠️ 2026-12-05：AttritionIndicator 已按人工表流失率的顺序填了 36 行
+  //    （sortOrder = 人工表序号 1..36），所以有计划的门店按人工表顺序在前；
+  //    新开的门店（无计划）排在后面按 storeId 排。若用户换了新的人工表、
+  //    顺序变了，要重新按新表同步 AttritionIndicator 的 sortOrder。
   const plans = await prisma.attritionIndicator.findMany({
     orderBy: [{ sortOrder: "asc" }, { storeId: "asc" }],
     include: { store: { select: { id: true, name: true } } },
