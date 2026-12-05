@@ -22,6 +22,7 @@ import {
   SHEET_COLUMNS,
   sheetBase,
   statusesForSheet,
+  storesExcludedForSheet,
   storesForSheet,
   type SheetColumnSpec,
 } from "./sheet-fields";
@@ -294,9 +295,13 @@ export async function loadEmployeeSheet(
   } else {
     // 员工驱动：按状态 + 门店取人，逐格取值
     // （2026-12-01：南昌3店/运营部/运营部离职按门店筛，见 storesForSheet）
+    // （2026-12-05：在职表排除运营部与南昌3店，见 storesExcludedForSheet ——
+    //   在职是途虎门店的在职，运营部的人只在运营部，南昌3店的人只在南昌3店）
+    const excluded = storesExcludedForSheet(sheet);
     const employees = await loadEmployees({
       ...(statuses ? { status: { in: statuses } } : {}),
       ...(stores ? { store: { name: { in: stores } } } : {}),
+      ...(excluded ? { store: { name: { notIn: excluded } } } : {}),
     });
     rows = employees.map(cellRow);
     origin.employee = rows.length;

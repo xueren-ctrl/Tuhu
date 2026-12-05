@@ -384,6 +384,18 @@ export function storesForSheet(sheet: string): string[] | null {
 }
 
 /**
+ * 某张表应该排除哪些门店的人（2026-12-05 新增，用户定）。
+ * 「在职」是途虎门店的在职：运营部的人只在「运营部」，南昌3店的人只在「南昌3店」，
+ * 所以在职表要排除运营部与南昌3店（否则在职会把 339 个在职全算进来，
+ * 含运营部 8 人与南昌3店 15 人，与人工在职表 316 人对不上）。
+ * 其余表不排除。
+ */
+export function storesExcludedForSheet(sheet: string): string[] | null {
+  if (sheet === "在职") return [...NC3_STORES, OPS_STORE];
+  return null;
+}
+
+/**
  * 表的数据底座（用户 2026-09-26 确认）：
  *   employee —— 完全由员工数据生成（新增/改状态会立刻反映）
  *   excel    —— **以导入时的 Excel 原始名单为准**（人数与原来完全一致），
