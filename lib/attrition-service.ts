@@ -1,5 +1,7 @@
 import { prisma } from "./prisma";
 import { addNaturalMonths } from "./tenure";
+import { EXCLUDED_NC3_STORE_IDS } from "./headcount-service";
+import { OPS_STORE } from "./sheet-fields";
 
 /**
  * 门店人员流失率（Stage 9.18）
@@ -12,8 +14,10 @@ import { addNaturalMonths } from "./tenure";
  *   流失率     =（当月离职人数 − 当月入职人数）/ 月初人数
  *   当月离职   = 当月离职 **且离职时入职满 3 个月**（离职日 − 入职日 ≥ 3 个自然月）
  *   当月入职   = 当月入职（入职日期落在当月）
- *   月初人数   = 月初在职人数：入职日期 < 月初，且无离职日期或离职日期 ≥ 月初。
+ *   月初人数   = 月初在职人数：入职日期 < 月初，且（在职员工，或离职日期 ≥ 月初）。
  *                ⚠️ **不要求入职满 3 个月**（旧版要求，2026-11-24 已改）。
+ *                ⚠️ **离职但无离职日期的历史档案不计入**（2026-12-05 修，用户指出
+ *                月初人数虚高；这批人早已离职只是缺日期，不能视为月初仍在职）。
  *                分母是**月初人数**，不是原表公式用的实时人数。
  *   门店归属   = **现门店**（Employee.storeId）。调店（A→B）归属 B 店、
  *                入职日期不变，既不算 A 店的离职，也不算 B 店的入职 ——
@@ -21,8 +25,16 @@ import { addNaturalMonths } from "./tenure";
  *   店长名     = 按现门店的在职人员填（jobGradeRaw 原文匹配，与编制/分布一致）：
  *                店长 ← {店长, 代理店长}；技术店长 ← 技术店长；副店长 ← 副店长。
  *                同店同工种多人时取入职最早者。
- *   门店名单   = 指标计划 ∪ 有在职/离职员工的门店（计划表 AttritionIndicator
- *                从未导入过，0 行，不能只靠它 —— 与编制/分布同一修法）。
+ *   门店名单   = **在职表里的门店**（用户 2026-12-05 定）：只有在职员工的门店，
+ *                且排除南昌3店（另有专表）与运营部（部门不是门店）。
+ *                无在职员工的门店（骏达中路/常马路/南昌船山广场店/长安霄边万达店）
+ *                本来就不在在职表，只因有离职档案才会被算进来，一并排除。
+ *                实测 36 家，与人工表在职表一致。
+ *   月初人数   = 月初在职人数：入职日期 < 月初，且（在职员工，或离职日期 ≥ 月初）。
+ *                ⚠️ **离职但无离职日期的历史档案不再计入**（2026-12-05 修）：
+ *                这批人早已离职（库里状态 RESIGNED），只是缺离职日期；按旧条件
+ *                「无离职日期即视为月初仍在职」会把他们算进来，导致月初人数虚高
+ *                （实测南昌三店西路店 24 人里 13 个是这批，八月湖店 19 人里 16 个是这批）。
  * ────────────────────────────────────────────────────────────────
  *
  * ⚠️ 与原表公式的两处**有意**差异（均为按文字定义修正，非 bug）：
@@ -85,7 +97,7 @@ export interface AttritionRow {
   managerName: string | null;
   /** 考核指标登记的三个岗位（店长 / 技术店长 互斥，副店长可并存） */
   managers: { storeManager: string | null; techManager: string | null; deputyManager: string | null };
-  /** 月初人数：入职日期 < 月初，且无离职日期或离职日期 ≥ 月初（按现门店计，不要求满 3 个月） */
+  /** 月初人数：入职日期 < 月初，且（在职员工，或离职日期 ≥ 月初）。离职但无离职日期的不计入（2026-12-05 修）。按现门店计，不要求满 3 个月 */
   monthStartHeadcount: number;
   /** 当月离职（离职日期落在当月，且离职时入职满 3 个自然月） */
   monthResigned: number;
@@ -100,8 +112,10 @@ export interface AttritionRow {
    *   旧版用 AttritionBaseline 人工快照覆盖月初人数（Stage 9.22），因为旧口径
    *   （1 号在职且入职满 3 个月、只算 ACTIVE）会漏掉 269 条「标记离职却没有
    *   离职日期」的历史档案，2026-09 少算约 35 人。
-   *   新口径（入职日期 < 月初，且无离职日期或离职日期 ≥ 月初，不要求满 3 个月）
+   *   新口径（入职日期 < 月初，且在职或离职日期 ≥ 月初，不要求满 3 个月）
    *   本身就把这批人计入了，快照不再需要 —— 字段保留仅为兼容，不再有 SNAPSHOT。
+   *   ⚠️ 2026-12-05 再修：离职但无离职日期的档案不再计入月初人数（用户指出
+   *   月初人数虚高；这批人早已离职只是缺日期，不能视为月初仍在职）。
    */
   headcountSource: "SNAPSHOT" | "COMPUTED";
 }
@@ -242,16 +256,35 @@ export async function getAttrition({ month }: MonthParam): Promise<{
     return a - b;
   });
 
+  // ⚠️ 2026-12-05 用户定：流失率只算在职表里的门店。
+  //   只留「有在职员工」的门店，排除南昌3店（另有专表）与运营部（部门不是门店）。
+  //   无在职员工的门店（骏达中路/常马路/南昌船山广场店/长安霄边万达店）本来就不在
+  //   在职表，只因有离职档案才会被算进来，一并排除。实测过滤后 36 家，与人工表一致。
+  //   序号按过滤后的顺序 1..N 重排（在 forEach 里用过滤后数组的 idx）。
+  const activeStoreIds = new Set(
+    emps.filter((e) => e.status === "ACTIVE").map((e) => e.storeId!)
+  );
+  const attritionStoreIds = orderedStoreIds.filter(
+    (id) =>
+      activeStoreIds.has(id) &&
+      !EXCLUDED_NC3_STORE_IDS.has(id) &&
+      storeNames.get(id) !== OPS_STORE
+  );
+
   // ③ 邀约数量：当月面试记录，按招聘人（管理者姓名）分组
   const invites = await getInvitesByRecruiter(start, end);
 
   // ④ 逐店计算（有副店长的门店会产出 2 行）
   const rows: AttritionRow[] = [];
-  orderedStoreIds.forEach((storeId, idx) => {
+  attritionStoreIds.forEach((storeId, idx) => {
     const list = emps.filter((e) => e.storeId === storeId);
 
-    // 月初人数：入职日期 < 月初，且无离职日期或离职日期 ≥ 月初。
-    // ⚠️ 不要求入职满 3 个月（旧版要求，2026-11-24 按文字定义改掉）。
+    // 月初人数：入职日期 < 月初，且（在职员工，或离职日期 ≥ 月初）。
+    // ⚠️ 2026-12-05 修：离职但无离职日期的历史档案不再计入。
+    //    这批人早已离职（库里状态 RESIGNED），只是缺离职日期；按旧条件
+    //    「无离职日期即视为月初仍在职」会把他们算进来，导致月初人数虚高
+    //    （实测南昌三店西路店 24 人里 13 个是这批，八月湖店 19 人里 16 个是这批）。
+    //    只有在职员工，或有离职日期且离职日 ≥ 月初的离职员工，才算月初在职。
     //    269 条「标记离职却没有离职日期」的历史档案也按此计入（无离职日期
     //    即视为月初仍在职）—— 这正是旧版快照（AttritionBaseline）要补的
     //    35 人缺口来源；口径修正后公式本身就对了，不再用快照覆盖。
@@ -266,7 +299,12 @@ export async function getAttrition({ month }: MonthParam): Promise<{
       const hd = e.hireDate ? e.hireDate.getTime() : null;
       const rd = e.resignDate ? e.resignDate.getTime() : null;
 
-      if (hd !== null && hd < start.getTime() && (rd === null || rd >= start.getTime())) {
+      // 月初在职：在职员工，或离职日期 ≥ 月初的离职员工。离职且无离职日期的不算。
+      if (
+        hd !== null &&
+        hd < start.getTime() &&
+        (e.status === "ACTIVE" || (rd !== null && rd >= start.getTime()))
+      ) {
         monthStartHeadcount++;
       }
 
