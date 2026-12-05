@@ -335,19 +335,37 @@ export async function getAttrition({ month }: MonthParam): Promise<{
     //   副店长、李正秋=副店长、何莉辉=店长）。此前把管理角色写进工种字段是错的
     //   （已纠正回在职表工种），管理角色必须以人工表流失率为准，存在计划表里。
     const plan = planByStore.get(storeId);
-    const storeMgr = plan?.storeManager ?? pickManager(storeId, ["店长", "代理店长"]);
-    const techMgr = plan?.techManager ?? pickManager(storeId, ["技术店长"]);
-    // ⚠️ 2026-12-05 补：工种推导的副店长若与（计划表的）店长/技术店长是同一人，
-    //    不是副店长——置空。深圳茜坑天虹店的何莉辉：工种是副店长、但担任店长；
-    //    计划表给店长=何莉辉，工种推导给副店长=何莉辉，若不排除会多出一行
-    //    「副=何莉辉」（2026-12-05 实测多出第 40 行）。
-    let deputyMgr = plan?.deputyManager ?? pickManager(storeId, ["副店长"]);
-    if (deputyMgr && (deputyMgr === storeMgr || deputyMgr === techMgr)) deputyMgr = null;
-    const managers = {
-      storeManager: storeMgr,
-      techManager: techMgr,
-      deputyManager: deputyMgr,
-    };
+    // ⚠️ 2026-12-05 改：有计划的门店，管理者名**只用计划表**（人工表流失率），
+    //    不逐个字段回退到工种推导。逐个回退会混进人工表没有的管理者：
+    //    大朗富华中路店计划表只有副=李正秋，回退会把李正秋（工种技术店长）
+    //    认成技术店长，导出写成「技术=李正秋」而人工表是「副=李正秋」；
+    //    横沥中山东路店计划表只有技术=聂劲松，回退会多出一个店长=聂劲松；
+    //    惠州下角中路店、东城牛山店计划表没有店长，回退会各多出一个店长。
+    //    没有计划的门店（新开店）才按工种推导。
+    let managers: { storeManager: string | null; techManager: string | null; deputyManager: string | null };
+    if (plan) {
+      managers = {
+        storeManager: plan.storeManager,
+        techManager: plan.techManager,
+        deputyManager: plan.deputyManager,
+      };
+    } else {
+      managers = {
+        storeManager: pickManager(storeId, ["店长", "代理店长"]),
+        techManager: pickManager(storeId, ["技术店长"]),
+        deputyManager: pickManager(storeId, ["副店长"]),
+      };
+    }
+    // ⚠️ 2026-12-05 补：工种推导的副店长若与店长/技术店长是同一人，不是副店长——置空。
+    //    深圳茜坑天虹店的何莉辉：工种是副店长、但担任店长；若不排除会多出一行「副=何莉辉」。
+    //    （有计划的门店不会触发——计划表的三列本就不会同名；只防无计划门店的推导。）
+    if (
+      managers.deputyManager &&
+      (managers.deputyManager === managers.storeManager ||
+        managers.deputyManager === managers.techManager)
+    ) {
+      managers.deputyManager = null;
+    }
     // 店长行与副店长行共用的人数（同一门店的数据）
     const baseRow = {
       sortOrder: idx + 1,
